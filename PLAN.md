@@ -15,13 +15,15 @@ Event and movie ticket booking platform, built as microservices.
 | Area | Choice | Added in phase |
 |---|---|---|
 | Language | Java 21 | 0 |
-| Framework | Spring Boot 4.1.x, Spring Security, Spring Data JPA | 0 |
-| Gateway | Spring Cloud Gateway (Spring Cloud 2025.1.x) | 1 |
+| Framework | Spring Boot 4.1.x (pinned 4.1.3), Spring Data JPA | 0 |
+| Security | Spring Security | 1 |
+| Gateway | Spring Cloud Gateway (Spring Cloud 2025.1.x, currently 2025.1.5) | 1 |
 | Build | Maven multi-module | 0 |
 | Database | MySQL 8, Flyway | 0 |
 | Frontend | React, Vite, Tailwind CSS, React Router | 1 |
-| Testing | JUnit, Mockito, Testcontainers, Vitest | 1 |
-| Local run | Docker Compose | 0 |
+| Testing | JUnit, Testcontainers | 0 |
+| Testing | Mockito, Vitest | 1 |
+| Local run | Docker Compose, one Dockerfile per service | 0 |
 | CI | GitHub Actions | 0 |
 | Payments | Mock provider, then Razorpay test mode | 2 |
 | Messaging | Apache Kafka | 3 |
@@ -30,6 +32,12 @@ Event and movie ticket booking platform, built as microservices.
 | Deployment | Kubernetes (local) | 6 |
 
 Spring Boot and Spring Cloud versions must be compatible. Check the official matrix before pinning patch versions.
+
+Decisions made in phase 0 planning (2026-12-04):
+- Stay on Boot 4.1.x although 4.2.0 is out, because 4.1.x pairs with Spring Cloud 2025.1.x.
+- JUnit and Testcontainers move to phase 0 so the services' startup and database health are tested against a real MySQL.
+- Spring Security moves to phase 1, where there is something to protect.
+- Each service gets a simple Dockerfile in phase 0 so `docker compose up` runs the whole stack. Phase 6 covers publishing and hardening images.
 
 ## 3. Services
 
@@ -84,7 +92,7 @@ Phases 1 and 2 use REST between services. Phase 3 moves steps 3 to 5 to Kafka ev
 | 3. Kafka | Events, outbox, idempotent consumers, retries, dead-letter topic, notifications | Stopping a consumer and restarting it loses and duplicates nothing |
 | 4. Resilience | Timeouts, circuit breakers, Redis caching, rate limiting | With payment-service down, browsing still works and errors are clear |
 | 5. Observability | Tracing, metrics, dashboards, structured logs | One booking can be followed across services in Zipkin |
-| 6. Delivery | Images, Kubernetes manifests, README, demo video | A fresh clone can be deployed by following the README |
+| 6. Delivery | Image publishing and hardening, Kubernetes manifests, README, demo video | A fresh clone can be deployed by following the README |
 
 Tag each finished phase (`v0.1`, `v0.2`, ...).
 
