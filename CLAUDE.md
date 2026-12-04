@@ -34,4 +34,8 @@ Microservices ticket booking platform. `PLAN.md` is the source of truth for scop
 - Never commit secrets. Keep `.env` ignored and `.env.example` up to date.
 
 ## Commands
-Add build, test and run commands here once phase 0 creates them.
+- Build and test everything: `./mvnw verify` (Testcontainers needs Docker running)
+- One service: `./mvnw -pl services/<name> -am verify`
+- Run the stack: `cp .env.example .env` once, then `docker compose up --build`
+- Stop and wipe data: `docker compose down -v`
+- Health: `curl localhost:8080/actuator/health`; inside Compose `docker compose exec <name> curl -fsS localhost:<port>/actuator/health`

@@ -13,3 +13,7 @@ target/
 
 # Frontend (phase 1)
 node_modules/
+
+# Project notes kept local
+CLAUDE.md
+PLAN.md
