@@ -1,0 +1,15 @@
+spring:
+  application:
+    name: api-gateway
+
+server:
+  port: ${SERVER_PORT:8080}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health          # expose nothing else until we need it
+  endpoint:
+    health:
+      show-components: always   # list each check (e.g. db) with its status, but no details
