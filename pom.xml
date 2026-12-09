@@ -33,7 +33,7 @@
         <!-- springdoc 3.1.x pairs with Spring Boot 4.1.x (see docs/versions.md) -->
         <springdoc.version>3.1.1</springdoc.version>
         <!-- Not managed by Spring Boot or Spring Cloud; latest on Maven Central (see docs/versions.md) -->
-        <bucket4j.version>8.14.0</bucket4j.version>
+        <bucket4j.version>8.23.0</bucket4j.version>
         <!-- Security fixes for compression libraries that kafka-clients brings in (found by Trivy,
              see docs/versions.md). Remove once Spring Boot's Kafka version includes them. -->
         <lz4-java.version>1.11.4</lz4-java.version>
