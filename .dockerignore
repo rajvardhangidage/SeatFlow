@@ -1,0 +1,6 @@
+# Keep the build context small and never send secrets into an image.
+**/target/
+.git/
+.idea/
+.env
+frontend/node_modules/
