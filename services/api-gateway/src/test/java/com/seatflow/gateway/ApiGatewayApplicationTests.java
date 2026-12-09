@@ -17,9 +17,7 @@ class ApiGatewayApplicationTests {
 
     @Test
     void healthEndpointReportsUp() {
-        assertThat(mvc.get().uri("/actuator/health"))
-                .hasStatusOk()
-                .bodyJson()
+        assertThat(mvc.get().uri("/actuator/health")).hasStatusOk().bodyJson()
                 .extractingPath("$.status").isEqualTo("UP");
     }
 }

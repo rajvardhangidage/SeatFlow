@@ -14,6 +14,7 @@ import org.springframework.test.web.servlet.assertj.MockMvcTester;
  * runs and Hibernate validates the schema, then checks the health endpoint.
  */
 @SpringBootTest
+@WithoutKafka
 @AutoConfigureMockMvc
 @Import(TestcontainersConfiguration.class)
 class BookingServiceApplicationTests {

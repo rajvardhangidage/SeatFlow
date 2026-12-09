@@ -1,15 +1,114 @@
 spring:
   application:
     name: api-gateway
+  # Timeouts for every call the gateway forwards. (Spring Cloud Gateway 5 has no timeout settings of
+  # its own; it uses Spring Boot's HTTP client settings.) These limit how long a stopped,
+  # hung or very slow service can keep a request waiting.
+  # 10 s is well above any normal answer, including the admin "generate slots" call.
+  http:
+    clients:
+      # Short: inside one network a connection takes under a millisecond. It also bounds the DNS
+      # lookup, which is the slow part when a container is stopped (its name no longer resolves).
+      connect-timeout: ${GATEWAY_CONNECT_TIMEOUT:500ms}
+      read-timeout: ${GATEWAY_READ_TIMEOUT:10s}
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          jwk-set-uri: ${JWT_JWK_SET_URI:http://localhost:8081/.well-known/jwks.json}
+  cloud:
+    gateway:
+      server:
+        webmvc:
+          # No prefix stripping: each service serves its own /api/<name>/** paths.
+          # There is deliberately no route for /internal/**.
+          routes:
+            - id: auth
+              uri: ${AUTH_URL:http://localhost:8081}
+              predicates:
+                - Path=/api/auth/**
+            - id: catalog
+              uri: ${CATALOG_URL:http://localhost:8082}
+              predicates:
+                - Path=/api/catalog/**
+            - id: booking
+              uri: ${BOOKING_URL:http://localhost:8083}
+              predicates:
+                - Path=/api/booking/**
+            - id: payment
+              uri: ${PAYMENT_URL:http://localhost:8084}
+              predicates:
+                - Path=/api/payment/**
 
 server:
   port: ${SERVER_PORT:8080}
+  # Take the client IP from X-Forwarded-For only when the request comes from a proxy on a private
+  # network (here: the nginx container). A client cannot fake its IP to dodge the rate limits.
+  forward-headers-strategy: ${SERVER_FORWARD_HEADERS_STRATEGY:native}
+
+gateway:
+  rate-limits:
+    enabled: ${RATE_LIMITS_ENABLED:true}
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      timeout: 250ms              # a Redis call slower than this counts as "Redis down"
+      retry-after-failure: 5s     # then requests are let through, and Redis is tried again after this pause
+    # One request uses one token; tokens come back evenly over the period.
+    rules:
+      - name: login               # slows down password guessing
+        method: POST
+        path: /api/auth/login
+        count-by: ip
+        capacity: 10
+        period: 1m
+      - name: register            # stops mass sign-ups
+        method: POST
+        path: /api/auth/register
+        count-by: ip
+        capacity: 5
+        period: 1h
+      - name: refresh             # generous: the app calls it by itself
+        method: POST
+        path: /api/auth/refresh
+        count-by: ip
+        capacity: 30
+        period: 1m
+      - name: holds               # stops one user from holding every station
+        method: POST
+        path: /api/booking/holds
+        count-by: user
+        capacity: 20
+        period: 1m
+      - name: pay                 # paying is idempotent already; this only limits event spam
+        method: POST
+        path: /api/booking/bookings/{id}/pay
+        count-by: user
+        capacity: 10
+        period: 1m
+  cors:
+    # Browser origins allowed to call the API directly (only needed when the UI is not served
+    # from the same origin, e.g. the Vite dev server).
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://localhost:3000}
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+    urls:
+      - name: auth
+        url: /api/auth/v3/api-docs
+      - name: catalog
+        url: /api/catalog/v3/api-docs
+      - name: booking
+        url: /api/booking/v3/api-docs
+      - name: payment
+        url: /api/payment/v3/api-docs
 
 management:
   endpoints:
     web:
       exposure:
-        include: health          # expose nothing else until we need it
+        include: health
   endpoint:
     health:
-      show-components: always   # list each check (e.g. db) with its status, but no details
+      show-components: always

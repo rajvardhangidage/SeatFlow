@@ -1,30 +1,95 @@
 spring:
   application:
     name: booking-service
-  # Every value comes from an environment variable. The defaults let you run the
-  # service from the IDE against the Compose MySQL; the password has no default
-  # on purpose, so it is never written in the repo.
   datasource:
     url: ${DB_URL:jdbc:mysql://localhost:3306/booking_db}
     username: ${DB_USERNAME:booking_user}
     password: ${DB_PASSWORD:}
   jpa:
-    open-in-view: false            # no lazy loading during web rendering
+    open-in-view: false
     hibernate:
       ddl-auto: validate           # Flyway owns the schema; Hibernate only checks it
     properties:
       hibernate.jdbc.time_zone: UTC
   flyway:
     locations: classpath:db/migration
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      acks: all
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      properties:
+        enable.idempotence: true
+    consumer:
+      group-id: booking-service
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+    listener:
+      ack-mode: record
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          jwk-set-uri: ${JWT_JWK_SET_URI:http://localhost:8081/.well-known/jwks.json}
 
 server:
+  forward-headers-strategy: framework   # so Swagger shows the gateway address behind the proxy
   port: ${SERVER_PORT:8083}
+
+booking:
+  hold-minutes: 10
+  max-stations-per-hold: 10
+  cancellation-cutoff-hours: 2     # a confirmed booking can be cancelled up to this long before the slot
+  payment-processing-seconds: 120  # pressing Pay stretches the hold by this much, to wait for the answer
+  # The payment request carries a deadline: the end of the hold minus this margin. If payment-service
+  # was down and only picks the request up later, it answers "failed" instead of charging, so nobody
+  # is charged for stations that were already released. The margin covers small clock differences.
+  payment-deadline-margin-seconds: 30
+  expiry:
+    enabled: true
+    interval-ms: 30000
+    batch-size: 100
+
+# Every call to another service has a timeout. (Payments no longer use a direct call: they go through Kafka.)
+clients:
+  catalog:
+    base-url: ${CATALOG_BASE_URL:http://localhost:8082}
+    connect-timeout-ms: 2000
+    read-timeout-ms: 3000
+    # Stop calling catalog-service for a while when it keeps failing (see ClientProperties.Breaker).
+    circuit-breaker:
+      window-size: 10
+      minimum-calls: 5
+      failure-rate-percent: 50
+      open-seconds: 30
+      half-open-calls: 2
+
+internal:
+  api-key: ${INTERNAL_API_KEY:}
+
+springdoc:
+  api-docs:
+    path: /api/booking/v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+
+outbox:
+  enabled: true
+  interval-ms: 500
+
+messaging:
+  retry:
+    max-retries: 3
+    initial-interval-ms: 500
 
 management:
   endpoints:
     web:
       exposure:
-        include: health          # expose nothing else until we need it
+        include: health
   endpoint:
     health:
-      show-components: always   # list each check (e.g. db) with its status, but no details
+      show-components: always

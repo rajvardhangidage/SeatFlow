@@ -1,0 +1,9 @@
+package com.seatflow.booking.client;
+
+/** payment-service did not answer in time or failed: we do NOT know whether money moved. */
+public class PaymentUnavailableException extends RuntimeException {
+
+    public PaymentUnavailableException(String message, Throwable cause) {
+        super(message, cause);
+    }
+}

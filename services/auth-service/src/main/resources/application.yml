@@ -18,7 +18,29 @@ spring:
     locations: classpath:db/migration
 
 server:
+  forward-headers-strategy: framework   # so Swagger shows the gateway address behind the proxy
   port: ${SERVER_PORT:8081}
+
+auth:
+  jwt:
+    issuer: seatflow-auth
+    access-ttl-seconds: 900          # 15 minutes
+    # Optional PKCS#8 private key (PEM or base64). Without it a key is generated at
+    # startup, which is fine for local work but invalidates tokens on every restart.
+    private-key-pem: ${JWT_PRIVATE_KEY_PEM:}
+  refresh:
+    ttl-seconds: 604800              # 7 days
+  cookie:
+    secure: ${COOKIE_SECURE:false}   # set true when served over HTTPS
+  admin:
+    email: ${ADMIN_EMAIL:}
+    password: ${ADMIN_PASSWORD:}
+
+springdoc:
+  api-docs:
+    path: /api/auth/v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html
 
 management:
   endpoints:

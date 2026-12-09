@@ -7,7 +7,7 @@ on:
 
 jobs:
   build:
-    name: Build and test
+    name: Build and test (backend)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -19,24 +19,49 @@ jobs:
       # Unit and Testcontainers tests. GitHub's Ubuntu runners have Docker.
       - run: ./mvnw -B verify
 
+  frontend:
+    name: Build and test (frontend)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+
   compose-smoke:
     name: Docker Compose smoke test
-    needs: build
+    needs: [build, frontend]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - name: Create .env from the example
         run: cp .env.example .env
       - name: Start the stack and wait until every container is healthy
-        run: docker compose up -d --build --wait --wait-timeout 300
+        run: docker compose up -d --build --wait --wait-timeout 420
       - name: Check each service's health endpoint
         run: |
           curl -fsS http://localhost:8080/actuator/health
-          for svc in auth-service:8081 catalog-service:8082 booking-service:8083; do
+          for svc in auth-service:8081 catalog-service:8082 booking-service:8083 payment-service:8084 notification-service:8085; do
             name=${svc%%:*}; port=${svc##*:}
             echo; echo "$name:"
             docker compose exec -T "$name" curl -fsS "http://localhost:$port/actuator/health"
           done
+      - name: Check the frontend and the gateway route to the catalog
+        run: |
+          curl -fsS http://localhost:3000/ | grep -q "SeatFlow"
+          curl -fsS http://localhost:3000/api/catalog/zones
+      # Phase 4 "done when": stop payment-service, catalog-service and Redis one at a time and check
+      # what a user sees; then check the login rate limit. Reuses the stack started above.
+      - name: Resilience check
+        run: scripts/resilience-check.sh
       - name: Show logs on failure
         if: failure()
         run: docker compose logs --no-color

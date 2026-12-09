@@ -1,0 +1,61 @@
+spring:
+  application:
+    name: notification-service
+  datasource:
+    url: ${DB_URL:jdbc:mysql://localhost:3306/notification_db}
+    username: ${DB_USERNAME:notification_user}
+    password: ${DB_PASSWORD:}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate           # Flyway owns the schema; Hibernate only checks it
+    properties:
+      hibernate.jdbc.time_zone: UTC
+  flyway:
+    locations: classpath:db/migration
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:                      # only used to move failed messages to the dead-letter topics
+      acks: all
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+    consumer:
+      group-id: notification-service
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+    listener:
+      ack-mode: record
+  mail:
+    host: ${MAIL_HOST:localhost}   # Mailpit locally: it catches every email, nothing leaves your machine
+    port: ${MAIL_PORT:1025}
+    # JavaMail waits forever by default. A hung mail server would then freeze the Kafka consumer, so
+    # give up after a few seconds: the error makes Kafka retry and, in the end, use the dead-letter topic.
+    properties:
+      "[mail.smtp.connectiontimeout]": 3000
+      "[mail.smtp.timeout]": 5000
+      "[mail.smtp.writetimeout]": 5000
+
+server:
+  port: ${SERVER_PORT:8085}
+
+notification:
+  from: ${MAIL_FROM:SeatFlow <no-reply@seatflow.local>}
+
+messaging:
+  retry:
+    max-retries: 3
+    initial-interval-ms: 500
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-components: always
+  health:
+    mail:
+      enabled: false               # a mail server being down must not mark the service as down: Kafka keeps the events

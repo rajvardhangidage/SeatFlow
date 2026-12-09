@@ -1,0 +1,43 @@
+package com.seatflow.payment.web;
+
+import com.seatflow.payment.service.PaymentService;
+import com.seatflow.payment.web.PaymentDtos.ChargeRequest;
+import com.seatflow.payment.web.PaymentDtos.PaymentInfo;
+import com.seatflow.payment.web.PaymentDtos.PaymentResult;
+import com.seatflow.payment.web.PaymentDtos.RefundRequest;
+import com.seatflow.payment.web.PaymentDtos.RefundResult;
+import io.swagger.v3.oas.annotations.Hidden;
+import jakarta.validation.Valid;
+import java.util.List;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RestController;
+
+/** Called only by booking-service (X-Internal-Key). The gateway never routes /internal/**. */
+@RestController
+@Hidden
+public class InternalPaymentController {
+
+    private final PaymentService service;
+
+    public InternalPaymentController(PaymentService service) {
+        this.service = service;
+    }
+
+    @PostMapping("/internal/payments")
+    public PaymentResult charge(@Valid @RequestBody ChargeRequest request) {
+        return service.charge(request);
+    }
+
+    @PostMapping("/internal/payments/{id}/refund")
+    public RefundResult refund(@PathVariable Long id, @RequestBody(required = false) RefundRequest request) {
+        return service.refund(id, request == null ? null : request.reason());
+    }
+
+    @GetMapping("/internal/payments/by-booking/{bookingId}")
+    public List<PaymentInfo> byBooking(@PathVariable Long bookingId) {
+        return service.findByBooking(bookingId);
+    }
+}

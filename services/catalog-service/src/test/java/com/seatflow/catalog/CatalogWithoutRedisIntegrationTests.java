@@ -1,0 +1,91 @@
+package com.seatflow.catalog;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+
+import com.seatflow.catalog.domain.Zone;
+import com.seatflow.catalog.repository.ZoneRepository;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.context.annotation.Bean;
+import org.springframework.http.MediaType;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.test.web.servlet.assertj.MockMvcTester;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.mysql.MySQLContainer;
+import org.testcontainers.utility.DockerImageName;
+
+/**
+ * Redis is only a speed-up. With Redis stopped, browsing, admin edits and the health check must all
+ * keep working; only the cache is skipped. This test owns its Redis so it can stop it.
+ */
+@SpringBootTest(classes = {CatalogServiceApplication.class, CatalogWithoutRedisIntegrationTests.MySqlOnly.class})
+@AutoConfigureMockMvc
+class CatalogWithoutRedisIntegrationTests {
+
+    static final GenericContainer<?> REDIS =
+            new GenericContainer<>(DockerImageName.parse("redis:7.4-alpine")).withExposedPorts(6379);
+
+    static {
+        REDIS.start();
+    }
+
+    @TestConfiguration(proxyBeanMethods = false)
+    static class MySqlOnly {
+        @Bean
+        @ServiceConnection
+        MySQLContainer mysqlContainer() {
+            return new MySQLContainer(DockerImageName.parse("mysql:8.4"));
+        }
+    }
+
+    @DynamicPropertySource
+    static void redis(DynamicPropertyRegistry registry) {
+        registry.add("spring.data.redis.host", REDIS::getHost);
+        registry.add("spring.data.redis.port", () -> REDIS.getMappedPort(6379));
+    }
+
+    @AfterAll
+    static void cleanUp() {
+        if (REDIS.isRunning()) {
+            REDIS.stop();
+        }
+    }
+
+    @Autowired
+    private MockMvcTester mvc;
+    @Autowired
+    private ZoneRepository zones;
+
+    @Test
+    void everythingKeepsWorkingWhenRedisGoesDown() {
+        Zone zone = zones.save(new Zone("No Redis " + System.nanoTime(), "Pune", "Road", "d"));
+        assertThat(mvc.get().uri("/api/catalog/zones")).hasStatusOk();   // fills the cache
+
+        REDIS.stop();
+
+        long start = System.nanoTime();
+        assertThat(mvc.get().uri("/api/catalog/zones")).hasStatusOk().bodyText().contains(zone.getName());
+        assertThat(mvc.get().uri("/api/catalog/zones/" + zone.getId())).hasStatusOk();
+        assertThat(mvc.get().uri("/api/catalog/games")).hasStatusOk();
+        long tookMs = (System.nanoTime() - start) / 1_000_000;
+        assertThat(tookMs).as("a dead Redis costs little time per request").isLessThan(5_000);
+
+        String renamed = "Renamed without Redis " + System.nanoTime();
+        assertThat(mvc.put().uri("/api/catalog/admin/zones/" + zone.getId()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"" + renamed + "\",\"city\":\"Pune\",\"address\":\"Road\",\"description\":\"d\"}")
+                .with(jwt().authorities(new SimpleGrantedAuthority("ROLE_ADMIN"))))
+                .as("the save works even though clearing the cache fails").hasStatusOk();
+        assertThat(mvc.get().uri("/api/catalog/zones/" + zone.getId())).hasStatusOk().bodyText().contains(renamed);
+
+        assertThat(mvc.get().uri("/actuator/health")).as("Redis down does not make this service DOWN")
+                .hasStatusOk().bodyJson().extractingPath("$.status").isEqualTo("UP");
+    }
+}

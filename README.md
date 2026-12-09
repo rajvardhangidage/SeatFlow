@@ -29,6 +29,28 @@ If port 3306 or 8080 is already in use on your machine, change
 ./mvnw -pl services/auth-service -am verify    # one service
 ```
 
+## Resilience check (phase 4)
+
+With the stack running, this stops payment-service, catalog-service and Redis one at a time and
+checks what a user sees, then checks the login rate limit. It starts everything again at the end.
+
+```sh
+docker compose up -d --build --wait
+scripts/resilience-check.sh      # needs curl and jq
+```
+
+What to expect when something is down:
+
+| Down | What users see |
+|---|---|
+| payment-service | Browsing and holds work. Pay is accepted and the booking shows "payment processing" until payment-service is back. If that takes longer than the hold, nothing is charged and the stations are released. |
+| catalog-service | Catalog pages answer at once with "The catalog is temporarily unavailable". Slots booking-service already knows can still be viewed and held. |
+| Redis | Everything works, a little slower (no cache) and without rate limits. |
+
+Rate limits (per minute unless noted): login 10 per IP, register 5 per hour per IP, refresh 30 per IP,
+holds 20 per user, pay 10 per user. Over the limit you get 429 with `Retry-After`.
+Set `RATE_LIMITS_ENABLED=false` in `.env` only for local load tests.
+
 ## Services
 
 | Service | Port | Published on host |
@@ -37,3 +59,6 @@ If port 3306 or 8080 is already in use on your machine, change
 | auth-service | 8081 | no |
 | catalog-service | 8082 | no |
 | booking-service | 8083 | no |
+| payment-service | 8084 | no |
+| notification-service | 8085 | no |
+| redis | 6379 | no |
