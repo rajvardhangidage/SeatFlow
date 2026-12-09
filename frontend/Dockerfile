@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # --- Stage 1: build the static files (HTML, JS, CSS) ---
 # The output is the same for every CPU, so this stage runs natively on the build machine.
-FROM --platform=$BUILDPLATFORM node:22.23.5-alpine AS build
+FROM --platform=$BUILDPLATFORM node:26.14.0-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
