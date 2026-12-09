@@ -1,0 +1,107 @@
+# One MySQL with one schema and one user per service (same init script as Compose).
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: mysql
+spec:
+  serviceName: mysql
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mysql
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mysql
+        app.kubernetes.io/part-of: seatflow
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false             # no Docker-style SERVICE_PORT variables (they clash with KAFKA_*, REDIS_* settings)
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: mysql
+          image: mysql:8.4.13
+          ports:
+            - name: mysql
+              containerPort: 3306
+          env:
+            - name: MYSQL_ROOT_PASSWORD
+              valueFrom: {secretKeyRef: {name: seatflow-secrets, key: MYSQL_ROOT_PASSWORD}}
+            # read by the init script to create one user per service
+            - name: AUTH_DB_PASSWORD
+              valueFrom: {secretKeyRef: {name: seatflow-secrets, key: AUTH_DB_PASSWORD}}
+            - name: CATALOG_DB_PASSWORD
+              valueFrom: {secretKeyRef: {name: seatflow-secrets, key: CATALOG_DB_PASSWORD}}
+            - name: BOOKING_DB_PASSWORD
+              valueFrom: {secretKeyRef: {name: seatflow-secrets, key: BOOKING_DB_PASSWORD}}
+            - name: PAYMENT_DB_PASSWORD
+              valueFrom: {secretKeyRef: {name: seatflow-secrets, key: PAYMENT_DB_PASSWORD}}
+            - name: NOTIFICATION_DB_PASSWORD
+              valueFrom: {secretKeyRef: {name: seatflow-secrets, key: NOTIFICATION_DB_PASSWORD}}
+          resources:
+            requests: {cpu: 100m, memory: 512Mi}
+            limits: {memory: 1Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          # On its first start MySQL creates its data and runs the init script with networking OFF,
+          # which can take minutes on a slow machine. The startup probe gives it up to 5 minutes; the
+          # liveness probe only starts after that. (A liveness probe during init would kill MySQL
+          # halfway through creating its data.) TCP only answers once the init script has finished.
+          startupProbe:
+            exec:
+              command: ["sh", "-c", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$MYSQL_ROOT_PASSWORD\" --silent"]
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 60
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$MYSQL_ROOT_PASSWORD\" --silent"]
+            periodSeconds: 5
+            timeoutSeconds: 3
+          livenessProbe:
+            tcpSocket:
+              port: mysql
+            periodSeconds: 10
+            failureThreshold: 3
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/mysql
+            - name: init
+              mountPath: /docker-entrypoint-initdb.d
+              readOnly: true
+      volumes:
+        - name: init
+          configMap:
+            name: mysql-init
+            # Executable, as in git: MySQL's entrypoint then RUNS the script in its own process.
+            # A non-executable .sh is "sourced" into the entrypoint instead, and the script's
+            # `set -u` then makes the entrypoint itself fail halfway through the first start.
+            defaultMode: 0555
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 2Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mysql
+spec:
+  selector:
+    app.kubernetes.io/name: mysql
+  ports:
+    - name: mysql
+      port: 3306
+      targetPort: mysql

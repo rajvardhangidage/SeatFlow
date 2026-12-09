@@ -1,0 +1,14 @@
+# Vulnerabilities we have looked at and accepted, so Trivy does not fail the build on them.
+# CI fails on any fixable CRITICAL or HIGH issue that is not listed here.
+#
+# Rules for an entry:
+#   - one ID per line, with a comment above it: what it is, why it does not affect SeatFlow
+#     (or why it cannot be fixed yet), who decided, and when to look again;
+#   - exp:YYYY-MM-DD makes the entry stop working on that date, so nothing is ignored forever.
+#
+# Example (not active):
+#   # lz4-java temp-file issue: only reachable with a local attacker on the host. Fixed upstream in
+#   # 1.11.4, waiting for Spring Boot to include it. Decided 2026-12-09, review by the expiry date.
+#   CVE-2026-000000 exp:2027-01-31
+#
+# There are no accepted vulnerabilities right now.

@@ -54,6 +54,21 @@ start_service() {
   echo "  (started $1, healthy)"
 }
 
+# wait_for_route PATH: after a restart, wait until the gateway reaches the service again (max 30 s)
+# and say how long it took. "Healthy" in Compose only means the service answers its own health check;
+# the gateway can need a moment longer (it saw the old container go away). The next section must
+# start from a working system, otherwise it would measure the restart instead of what it tests.
+wait_for_route() {
+  local t0=$SECONDS code=""
+  while [ $((SECONDS - t0)) -lt 30 ]; do
+    code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE_URL$1" || echo 000)
+    [ "$code" = 200 ] && break
+    sleep 1
+  done
+  if [ "$code" = 200 ]; then echo "  (gateway reaches $1 again after $((SECONDS - t0)) s)"
+  else fail "gateway still cannot reach $1 30 s after the restart (last status $code)"; fi
+}
+
 # call METHOD PATH [JSON_BODY] -> sets STATUS and SECONDS_TAKEN; body in $BODY, headers in $HEADERS
 call() {
   local method=$1 path=$2 data=${3:-}
@@ -190,6 +205,7 @@ expect_detail_contains "catalog" "clear message"
 expect_faster_than 1 "with the circuit breaker open it"
 
 start_service catalog-service
+wait_for_route /api/catalog/zones
 
 # ---------------------------------------------------------------- C
 

@@ -1,0 +1,50 @@
+# Dependabot opens a pull request when a newer version of something we pin is available. Every
+# version in this repo is pinned on purpose (same build every time); this keeps the pins fresh.
+# Each pull request runs the full CI (tests, Trivy, Compose smoke test) before you merge it.
+version: 2
+updates:
+  # Java libraries (parent pom.xml and the six services).
+  - package-ecosystem: maven
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      spring:
+        patterns: ["org.springframework*"]
+
+  # Frontend libraries.
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+
+  # Base images in the Dockerfiles.
+  - package-ecosystem: docker
+    directories:
+      - /services/api-gateway
+      - /services/auth-service
+      - /services/catalog-service
+      - /services/booking-service
+      - /services/payment-service
+      - /services/notification-service
+      - /frontend
+    schedule:
+      interval: weekly
+
+  # Images in docker-compose.yml (MySQL, Kafka, Redis, Mailpit, Zipkin, Prometheus, Grafana).
+  # The Kubernetes manifests use the same versions: change k8s/ in the same pull request.
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: weekly
+
+  # GitHub Actions used in .github/workflows (pinned to commits; Dependabot updates the comment too).
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

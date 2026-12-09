@@ -1,0 +1,14 @@
+# Settings every service reads. Nothing secret here: secrets are in the seatflow-secrets Secret.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: seatflow-common
+data:
+  JWT_JWK_SET_URI: "http://auth-service:8081/.well-known/jwks.json"
+  KAFKA_BOOTSTRAP_SERVERS: "kafka:9092"
+  REDIS_HOST: "redis"
+  ZIPKIN_URL: "http://zipkin:9411/api/v2/spans"
+  TRACING_SAMPLING: "1.0"
+  LOGGING_STRUCTURED_FORMAT_CONSOLE: "ecs"
+  # Spring Boot's /actuator/health/liveness and /readiness, used by the probes.
+  MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED: "true"

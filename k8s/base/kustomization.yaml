@@ -1,0 +1,18 @@
+# What every environment shares: the six services, the frontend, the Ingress and the topic Job.
+# MySQL, Kafka, Redis and Mailpit are NOT here: locally they come from components/infra, in a real
+# deployment they are managed services. Secrets are made by each overlay.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: seatflow
+resources:
+  - namespace.yaml
+  - common-configmap.yaml
+  - apps/api-gateway.yaml
+  - apps/auth-service.yaml
+  - apps/catalog-service.yaml
+  - apps/booking-service.yaml
+  - apps/payment-service.yaml
+  - apps/notification-service.yaml
+  - apps/frontend.yaml
+  - ingress.yaml
+  - kafka-topics-job.yaml

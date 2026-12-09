@@ -18,13 +18,13 @@ class TestcontainersConfiguration {
     @ServiceConnection
     MySQLContainer mysqlContainer() {
         // Same image as docker-compose.yml.
-        return new MySQLContainer(DockerImageName.parse("mysql:8.4"));
+        return new MySQLContainer(DockerImageName.parse("mysql:8.4.13"));
     }
 
     @Bean
     @ServiceConnection(name = "redis")
     GenericContainer<?> redisContainer() {
         // Same image as docker-compose.yml. Points spring.data.redis at it.
-        return new GenericContainer<>(DockerImageName.parse("redis:7.4-alpine")).withExposedPorts(6379);
+        return new GenericContainer<>(DockerImageName.parse("redis:7.4.12-alpine")).withExposedPorts(6379);
     }
 }

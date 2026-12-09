@@ -1,0 +1,33 @@
+# Your laptop (kind): everything, including the in-cluster MySQL/Kafka/Redis/Mailpit and the
+# observability stack. Uses images you built locally and loaded into kind (see the README).
+#   kubectl apply -k k8s/overlays/local
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# Set here (not only in base) so the components' resources land in the same namespace.
+namespace: seatflow
+resources:
+  - ../../base
+components:
+  - ../../components/infra
+  - ../../components/observability
+# All secrets in one Secret, built from two git-ignored files next to this one:
+#   secrets.env           (copy secrets.env.example and change every value)
+#   jwt-private-key.pem   (openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out jwt-private-key.pem)
+# Each pod only gets the keys it needs (secretKeyRef), never the whole Secret.
+secretGenerator:
+  - name: seatflow-secrets
+    envs:
+      - secrets.env
+    files:
+      - JWT_PRIVATE_KEY_PEM=jwt-private-key.pem
+generatorOptions:
+  disableNameSuffixHash: true
+# Locally built images (docker compose build) instead of the published ones in GHCR.
+images:
+  - {name: ghcr.io/rajvardhangidage/seatflow-api-gateway, newName: seatflow-api-gateway, newTag: latest}
+  - {name: ghcr.io/rajvardhangidage/seatflow-auth-service, newName: seatflow-auth-service, newTag: latest}
+  - {name: ghcr.io/rajvardhangidage/seatflow-catalog-service, newName: seatflow-catalog-service, newTag: latest}
+  - {name: ghcr.io/rajvardhangidage/seatflow-booking-service, newName: seatflow-booking-service, newTag: latest}
+  - {name: ghcr.io/rajvardhangidage/seatflow-payment-service, newName: seatflow-payment-service, newTag: latest}
+  - {name: ghcr.io/rajvardhangidage/seatflow-notification-service, newName: seatflow-notification-service, newTag: latest}
+  - {name: ghcr.io/rajvardhangidage/seatflow-frontend, newName: seatflow-frontend, newTag: latest}

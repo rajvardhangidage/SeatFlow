@@ -1,0 +1,55 @@
+# One-off: creates every topic and its dead-letter twin (.DLT). --if-not-exists makes it safe to run
+# again. The services also create these at startup (harmless if they exist); with a managed Kafka,
+# where apps usually may not create topics, this Job is the place that does it.
+# Same names as Topics.java in the services.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: kafka-topics
+spec:
+  backoffLimit: 20                        # Kafka may still be starting: retry
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: kafka-topics
+        app.kubernetes.io/part-of: seatflow
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      enableServiceLinks: false             # see api-gateway.yaml
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: create-topics
+          image: apache/kafka:3.8.1
+          command: ["/bin/bash", "-c"]
+          args:
+            - |
+              set -euo pipefail
+              create() {
+                for t in "$1" "$1.DLT"; do
+                  /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists \
+                    --topic "$t" --partitions 1 --replication-factor 1
+                done
+              }
+              create payment.requested
+              create payment.succeeded
+              create payment.failed
+              create payment.refunded
+              create payment.refund-failed
+              create booking.confirmed
+              create booking.cancelled
+              /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --list
+          resources:
+            requests:
+              cpu: 50m
+              memory: 256Mi
+            limits:
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]

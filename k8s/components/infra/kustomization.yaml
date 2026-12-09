@@ -1,0 +1,19 @@
+# Local stand-ins for what would be managed services in a real deployment:
+#   MySQL -> a managed database (RDS, Cloud SQL), Kafka -> managed Kafka (MSK, Confluent Cloud),
+#   Redis -> managed Redis (ElastiCache, Memorystore), Mailpit -> a real email provider's SMTP.
+# They run with one replica, no backups and no failover: fine on a laptop, not for real users.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+  - mysql.yaml
+  - kafka.yaml
+  - redis.yaml
+  - mailpit.yaml
+configMapGenerator:
+  # Copy of docker/mysql/init/01-create-schemas.sh (Kustomize cannot read files outside k8s/).
+  # CI fails if the two copies differ.
+  - name: mysql-init
+    files:
+      - files/01-create-schemas.sh
+generatorOptions:
+  disableNameSuffixHash: true

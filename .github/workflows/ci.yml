@@ -1,17 +1,27 @@
 name: CI
 
+# Pull requests: build, test, scan and the Compose smoke test. Nothing is published.
+# Push to main and v* tags: also the Kubernetes smoke test, then images are published to GHCR.
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
+
+# Least privilege: every job may only read the repository. Only "publish" gets more (below).
+permissions:
+  contents: read
+
+# Third-party actions are pinned to a commit (the version is in the comment): a tag like v4 can be
+# moved to different code, a commit cannot. Dependabot proposes updates (.github/dependabot.yml).
 
 jobs:
   build:
     name: Build and test (backend)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-java@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '21'
@@ -26,8 +36,8 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: '22'
           cache: npm
@@ -36,17 +46,85 @@ jobs:
       - run: npm test
       - run: npm run build
 
+  k8s-manifests:
+    name: Check Kubernetes manifests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Kustomize cannot read files outside k8s/, so these are copies. They must not drift apart.
+      - name: The copied config files match the Compose ones
+        run: |
+          diff docker/mysql/init/01-create-schemas.sh k8s/components/infra/files/01-create-schemas.sh
+          diff docker/prometheus/prometheus.yml k8s/components/observability/files/prometheus.yml
+          diff docker/grafana/provisioning/datasources/datasources.yml k8s/components/observability/files/datasources.yml
+          diff docker/grafana/provisioning/dashboards/dashboards.yml k8s/components/observability/files/dashboards.yml
+          diff docker/grafana/dashboards/seatflow-overview.json k8s/components/observability/files/dashboards/seatflow-overview.json
+      - name: Both overlays build
+        run: |
+          for o in local ci; do
+            cp k8s/overlays/local/secrets.env.example k8s/overlays/$o/secrets.env
+            echo placeholder > k8s/overlays/$o/jwt-private-key.pem
+            kubectl kustomize k8s/overlays/$o > /dev/null
+            echo "$o overlay OK"
+          done
+
+  scan:
+    name: Vulnerability and secret scan (Trivy)
+    runs-on: ubuntu-latest
+    env:
+      TRIVY_IMAGE: aquasec/trivy:0.77.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Trivy's vulnerability databases (about 1 GB), kept for a day.
+      - name: Date for the cache key
+        id: date
+        run: echo "today=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/trivy
+          key: trivy-db-${{ steps.date.outputs.today }}
+          restore-keys: trivy-db-
+      # Fails on: a fixable CRITICAL or HIGH vulnerability in the dependencies (Maven, npm), or any
+      # secret (keys, tokens, passwords) committed to the repository.
+      # Accepted exceptions go in .trivyignore, each with a reason and an expiry date.
+      # --offline-scan: do not look up pom.xml parents on Maven Central (it rate-limits and the step
+      # then fails for no real reason). The Java libraries are checked in the image scan below,
+      # from the exact jars that ship, which is more accurate anyway.
+      - name: Scan the repository (npm dependencies and secrets)
+        run: |
+          docker run --rm -v "$HOME/.cache/trivy:/root/.cache" -v "$PWD:/src:ro" "$TRIVY_IMAGE" \
+            fs --offline-scan --scanners vuln,secret --severity CRITICAL,HIGH --ignore-unfixed \
+            --ignorefile /src/.trivyignore --exit-code 1 /src
+      - name: Build the images
+        run: |
+          cp .env.example .env
+          docker compose build
+      # Same rule for every image: the OS packages and the libraries inside it.
+      - name: Scan the images
+        run: |
+          failed=0
+          for s in api-gateway auth-service catalog-service booking-service payment-service notification-service frontend; do
+            echo "::group::seatflow-$s"
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$HOME/.cache/trivy:/root/.cache" \
+              -v "$PWD:/src:ro" "$TRIVY_IMAGE" \
+              image --scanners vuln --severity CRITICAL,HIGH --ignore-unfixed \
+              --ignorefile /src/.trivyignore --exit-code 1 "seatflow-$s:latest" || failed=1
+            echo "::endgroup::"
+          done
+          exit $failed
+
   compose-smoke:
-    name: Docker Compose smoke test
+    name: Docker Compose smoke test (README commands)
     needs: [build, frontend]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - name: Create .env from the example
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The same commands as "Run it with Docker Compose" in README.md. If one changes, change both.
+      - name: "README: create .env"
         run: cp .env.example .env
-      - name: Start the stack and wait until every container is healthy
-        run: docker compose up -d --build --wait --wait-timeout 420
-      - name: Check each service's health endpoint
+      - name: "README: start the stack"
+        run: docker compose up --build -d --wait --wait-timeout 420
+      - name: "README: check health"
         run: |
           curl -fsS http://localhost:8080/actuator/health
           # Inside the network each service answers health on its management port (90xx), not published.
@@ -71,6 +149,123 @@ jobs:
       - name: Show logs on failure
         if: failure()
         run: docker compose logs --no-color
-      - name: Stop the stack
+      - name: "README: stop and wipe data"
         if: always()
         run: docker compose down -v
+
+  k8s-smoke:
+    name: Kubernetes smoke test (kind, README commands)
+    # Takes about 10 minutes: run on main and on release tags, not on every pull request.
+    if: github.event_name == 'push'
+    needs: [build, frontend, k8s-manifests]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The same steps as "Deploy to Kubernetes (kind)" in README.md, with the ci overlay
+      # (no observability stack: the runner has about 7 GB of memory).
+      - name: "README: create the kind cluster"
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          version: v0.33.0
+          config: k8s/kind/cluster.yaml
+          cluster_name: seatflow
+      - name: "README: install the Ingress controller"
+        run: |
+          kubectl apply -f k8s/kind/traefik.yaml
+          kubectl -n traefik rollout status deploy/traefik --timeout=180s
+      - name: "README: build the images and load them into kind"
+        run: |
+          cp .env.example .env
+          docker compose build
+          for s in api-gateway auth-service catalog-service booking-service payment-service notification-service frontend; do
+            kind load docker-image --name seatflow "seatflow-$s:latest"
+          done
+      - name: "README: create the secrets (throw-away values)"
+        working-directory: k8s/overlays/ci
+        run: |
+          # Random values made on the runner: never printed, never stored.
+          {
+            for k in MYSQL_ROOT_PASSWORD AUTH_DB_PASSWORD CATALOG_DB_PASSWORD BOOKING_DB_PASSWORD \
+                     PAYMENT_DB_PASSWORD NOTIFICATION_DB_PASSWORD INTERNAL_API_KEY ADMIN_PASSWORD GRAFANA_ADMIN_PASSWORD; do
+              echo "$k=$(openssl rand -hex 16)"
+            done
+            echo "ADMIN_EMAIL=admin@seatflow.local"
+          } > secrets.env
+          openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out jwt-private-key.pem
+      - name: "README: deploy"
+        run: kubectl apply -k k8s/overlays/ci
+      - name: Book end to end through the Ingress
+        run: scripts/k8s-smoke.sh
+      - name: Show state and logs on failure
+        if: failure()
+        run: |
+          kubectl -n seatflow get all
+          kubectl -n seatflow get events --sort-by=.lastTimestamp | tail -50
+          for d in $(kubectl -n seatflow get deploy,statefulset -o name); do
+            echo "::group::$d"; kubectl -n seatflow logs "$d" --tail=100 --all-containers || true; echo "::endgroup::"
+          done
+
+  publish:
+    name: Publish image (${{ matrix.image }})
+    # Only after everything else passed, and never from a pull request.
+    if: github.event_name == 'push'
+    needs: [build, frontend, k8s-manifests, scan, compose-smoke, k8s-smoke]
+    runs-on: ubuntu-latest
+    # The only job allowed to write: it pushes packages (images) to GHCR with the built-in
+    # GITHUB_TOKEN. No personal token or password is stored anywhere.
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {image: api-gateway, context: ., dockerfile: services/api-gateway/Dockerfile}
+          - {image: auth-service, context: ., dockerfile: services/auth-service/Dockerfile}
+          - {image: catalog-service, context: ., dockerfile: services/catalog-service/Dockerfile}
+          - {image: booking-service, context: ., dockerfile: services/booking-service/Dockerfile}
+          - {image: payment-service, context: ., dockerfile: services/payment-service/Dockerfile}
+          - {image: notification-service, context: ., dockerfile: services/notification-service/Dockerfile}
+          - {image: frontend, context: frontend, dockerfile: frontend/Dockerfile}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Image names must be lowercase; the GitHub user name may not be.
+      - name: Image name
+        id: name
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/seatflow-${{ matrix.image }}" >> "$GITHUB_OUTPUT"
+      # Tags: sha-<short commit> always; and 0.6.0 + 0.6 for the git tag v0.6.0. No "latest": a
+      # deployment should always say exactly which version it runs.
+      - name: Tags and labels
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ steps.name.outputs.image }}
+          flavor: latest=false
+          tags: |
+            type=sha,prefix=sha-,format=short
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+      # QEMU emulates arm64 on GitHub's amd64 runner. Only the small final stage runs emulated: the
+      # Maven/npm build stage runs natively ($BUILDPLATFORM in the Dockerfiles).
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build for amd64 and arm64 and push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile }}
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          # Attached records of how the image was built and what is inside it (SBOM).
+          provenance: mode=max
+          sbom: true
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}

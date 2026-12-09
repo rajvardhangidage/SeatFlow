@@ -1,0 +1,23 @@
+# Zipkin, Prometheus and Grafana from phase 5, with the same config files as Compose (copied:
+# Kustomize cannot read files outside k8s/; CI fails if the copies differ). In a real deployment
+# these would usually be a hosted observability service or a platform team's monitoring stack.
+# Open them with kubectl port-forward (see the README); they are not behind the Ingress.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+  - zipkin.yaml
+  - prometheus.yaml
+  - grafana.yaml
+configMapGenerator:
+  - name: prometheus-config
+    files:
+      - files/prometheus.yml
+  - name: grafana-datasources
+    files:
+      - files/datasources.yml
+  - name: grafana-dashboard-providers
+    files:
+      - files/dashboards.yml
+  - name: grafana-dashboards
+    files:
+      - files/dashboards/seatflow-overview.json

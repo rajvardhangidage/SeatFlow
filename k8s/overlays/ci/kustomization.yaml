@@ -1,0 +1,33 @@
+# CI (GitHub Actions, about 7 GB of memory): like local, but without the observability stack.
+# The CI job writes secrets.env and jwt-private-key.pem with throw-away values before applying.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# Set here (not only in base) so the components' resources land in the same namespace.
+namespace: seatflow
+resources:
+  - ../../base
+components:
+  - ../../components/infra
+secretGenerator:
+  - name: seatflow-secrets
+    envs:
+      - secrets.env
+    files:
+      - JWT_PRIVATE_KEY_PEM=jwt-private-key.pem
+generatorOptions:
+  disableNameSuffixHash: true
+images:
+  - {name: ghcr.io/rajvardhangidage/seatflow-api-gateway, newName: seatflow-api-gateway, newTag: latest}
+  - {name: ghcr.io/rajvardhangidage/seatflow-auth-service, newName: seatflow-auth-service, newTag: latest}
+  - {name: ghcr.io/rajvardhangidage/seatflow-catalog-service, newName: seatflow-catalog-service, newTag: latest}
+  - {name: ghcr.io/rajvardhangidage/seatflow-booking-service, newName: seatflow-booking-service, newTag: latest}
+  - {name: ghcr.io/rajvardhangidage/seatflow-payment-service, newName: seatflow-payment-service, newTag: latest}
+  - {name: ghcr.io/rajvardhangidage/seatflow-notification-service, newName: seatflow-notification-service, newTag: latest}
+  - {name: ghcr.io/rajvardhangidage/seatflow-frontend, newName: seatflow-frontend, newTag: latest}
+patches:
+  # Tracing has nowhere to go without Zipkin: sample nothing, so no spans are buffered.
+  - target: {kind: ConfigMap, name: seatflow-common}
+    patch: |
+      - op: replace
+        path: /data/TRACING_SAMPLING
+        value: "0.0"

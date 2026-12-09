@@ -1,0 +1,126 @@
+# api-gateway: settings (ConfigMap), Deployment and an internal-only Service.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: api-gateway
+  labels:
+    app.kubernetes.io/name: api-gateway
+    app.kubernetes.io/part-of: seatflow
+data:
+  AUTH_URL: "http://auth-service:8081"
+  BOOKING_URL: "http://booking-service:8083"
+  CATALOG_URL: "http://catalog-service:8082"
+  CORS_ALLOWED_ORIGINS: "http://seatflow.localtest.me"
+  MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE: "readinessState"
+  PAYMENT_URL: "http://payment-service:8084"
+  RATE_LIMITS_ENABLED: "true"
+  SERVER_FORWARD_HEADERS_STRATEGY: "native"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api-gateway
+  labels:
+    app.kubernetes.io/name: api-gateway
+    app.kubernetes.io/part-of: seatflow
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: api-gateway
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: api-gateway
+        app.kubernetes.io/part-of: seatflow
+    spec:
+      automountServiceAccountToken: false   # the app never talks to the Kubernetes API
+      # Without this Kubernetes adds variables like REDIS_PORT=tcp://10.96.0.5:6379 for every
+      # Service, which clash with our own REDIS_PORT (a number) and crash the app at startup.
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: api-gateway
+          image: ghcr.io/rajvardhangidage/seatflow-api-gateway:0.6.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+            - name: management          # health + Prometheus metrics; never routed by the Ingress
+              containerPort: 9080
+          envFrom:
+            - configMapRef:
+                name: seatflow-common
+            - configMapRef:
+                name: api-gateway
+          env:
+            - name: INTERNAL_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: seatflow-secrets
+                  key: INTERNAL_API_KEY
+          resources:
+            requests:                     # reserved for the pod when it is placed on a node
+              cpu: 100m
+              memory: 384Mi
+            limits:                       # above this the pod is killed and restarted.
+              memory: 768Mi               # No CPU limit on purpose: it throttles Java's startup badly.
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true  # the app cannot change files in its own image
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp                   # Java and Tomcat need a writable /tmp
+              mountPath: /tmp
+          # "Has it finished starting?" Java takes 20-40 s; allow up to 3 minutes before giving up.
+          startupProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: management
+            periodSeconds: 5
+            failureThreshold: 36
+          # "Is it stuck? Then restart it." Only the app itself, never the database: restarting
+          # every service cannot fix a database outage, it would only make them restart in a loop.
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: management
+            periodSeconds: 10
+            failureThreshold: 3
+          # "Can it take traffic now?" Includes the database (readinessState): while MySQL is unreachable
+          # the pod is taken out of the Service (no restart) and comes back by itself.
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: management
+            periodSeconds: 5
+            failureThreshold: 3
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 128Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: api-gateway
+  labels:
+    app.kubernetes.io/name: api-gateway
+    app.kubernetes.io/part-of: seatflow
+spec:
+  type: ClusterIP                         # reachable inside the cluster only
+  selector:
+    app.kubernetes.io/name: api-gateway
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+    - name: management                    # for Prometheus inside the cluster
+      port: 9080
+      targetPort: management

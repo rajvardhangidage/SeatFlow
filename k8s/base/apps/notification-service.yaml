@@ -1,0 +1,140 @@
+# notification-service: settings (ConfigMap), Deployment and an internal-only Service.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: notification-service
+  labels:
+    app.kubernetes.io/name: notification-service
+    app.kubernetes.io/part-of: seatflow
+data:
+  DB_URL: "jdbc:mysql://mysql:3306/notification_db"
+  DB_USERNAME: "notification_user"
+  MAIL_HOST: "mailpit"
+  MAIL_PORT: "1025"
+  MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE: "readinessState,db"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: notification-service
+  labels:
+    app.kubernetes.io/name: notification-service
+    app.kubernetes.io/part-of: seatflow
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: notification-service
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: notification-service
+        app.kubernetes.io/part-of: seatflow
+    spec:
+      automountServiceAccountToken: false   # the app never talks to the Kubernetes API
+      # Without this Kubernetes adds variables like REDIS_PORT=tcp://10.96.0.5:6379 for every
+      # Service, which clash with our own REDIS_PORT (a number) and crash the app at startup.
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      # Wait until MySQL accepts connections before starting (Compose does this with
+      # depends_on: service_healthy). Without it the app exits when the database is not there yet,
+      # and Kubernetes restarts it with growing pauses, so startup takes minutes instead of seconds.
+      # Same image as the app (bash only, nothing extra to download).
+      initContainers:
+        - name: wait-for-mysql
+          image: ghcr.io/rajvardhangidage/seatflow-notification-service:0.6.0
+          imagePullPolicy: IfNotPresent
+          command: ["bash", "-c", "until (echo > /dev/tcp/mysql/3306) 2>/dev/null; do echo waiting for mysql; sleep 2; done"]
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 32Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+      containers:
+        - name: notification-service
+          image: ghcr.io/rajvardhangidage/seatflow-notification-service:0.6.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8085
+            - name: management          # health + Prometheus metrics; never routed by the Ingress
+              containerPort: 9085
+          envFrom:
+            - configMapRef:
+                name: seatflow-common
+            - configMapRef:
+                name: notification-service
+          env:
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: seatflow-secrets
+                  key: NOTIFICATION_DB_PASSWORD
+          resources:
+            requests:                     # reserved for the pod when it is placed on a node
+              cpu: 100m
+              memory: 384Mi
+            limits:                       # above this the pod is killed and restarted.
+              memory: 768Mi               # No CPU limit on purpose: it throttles Java's startup badly.
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true  # the app cannot change files in its own image
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp                   # Java and Tomcat need a writable /tmp
+              mountPath: /tmp
+          # "Has it finished starting?" Java takes 20-40 s; allow up to 3 minutes before giving up.
+          startupProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: management
+            periodSeconds: 5
+            failureThreshold: 36
+          # "Is it stuck? Then restart it." Only the app itself, never the database: restarting
+          # every service cannot fix a database outage, it would only make them restart in a loop.
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: management
+            periodSeconds: 10
+            failureThreshold: 3
+          # "Can it take traffic now?" Includes the database (readinessState,db): while MySQL is unreachable
+          # the pod is taken out of the Service (no restart) and comes back by itself.
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: management
+            periodSeconds: 5
+            failureThreshold: 3
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 128Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: notification-service
+  labels:
+    app.kubernetes.io/name: notification-service
+    app.kubernetes.io/part-of: seatflow
+spec:
+  type: ClusterIP                         # reachable inside the cluster only
+  selector:
+    app.kubernetes.io/name: notification-service
+  ports:
+    - name: http
+      port: 8085
+      targetPort: http
+    - name: management                    # for Prometheus inside the cluster
+      port: 9085
+      targetPort: management

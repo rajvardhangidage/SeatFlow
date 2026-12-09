@@ -1,3 +1,7 @@
+# Fixed project name: images are always called seatflow-<service>, whatever folder the repo is in
+# (the Kubernetes steps load them into kind by these names).
+name: seatflow
+
 # Local stack. Start with: docker compose up --build
 # Values come from .env (copy .env.example first).
 # Open the app at http://localhost:${FRONTEND_HOST_PORT:-3000}  (Swagger: http://localhost:8080/swagger-ui.html)
@@ -32,7 +36,7 @@ services:
   # restart, so it keeps no data on disk. No service waits for it: everything works without Redis,
   # only slower (and without rate limits).
   redis:
-    image: redis:7.4-alpine
+    image: redis:7.4.12-alpine
     command: ["redis-server", "--save", "", "--appendonly", "no"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
@@ -41,7 +45,7 @@ services:
       retries: 10
 
   mysql:
-    image: mysql:8.4
+    image: mysql:8.4.13
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?set it in .env}
       AUTH_DB_PASSWORD: ${AUTH_DB_PASSWORD:?set it in .env}
@@ -52,7 +56,7 @@ services:
       TZ: UTC
     # Published so you can run a service from the IDE or open a SQL client.
     ports:
-      - "${MYSQL_HOST_PORT:-3306}:3306"
+      - "127.0.0.1:${MYSQL_HOST_PORT:-3306}:3306"   # this machine only, not the local network
     volumes:
       - mysql-data:/var/lib/mysql
       - ./docker/mysql/init:/docker-entrypoint-initdb.d:ro
@@ -89,9 +93,9 @@ services:
       start_period: 30s
 
   mailpit:
-    image: axllent/mailpit:latest   # catches every email the system sends; open http://localhost:8025 to read them
+    image: axllent/mailpit:v1.34.1   # catches every email the system sends; open http://localhost:8025 to read them
     ports:
-      - "${MAILPIT_UI_HOST_PORT:-8025}:8025"
+      - "127.0.0.1:${MAILPIT_UI_HOST_PORT:-8025}:8025"   # this machine only
     healthcheck:
       test: ["CMD", "/mailpit", "readyz"]
       interval: 10s
@@ -229,7 +233,7 @@ services:
     build:
       context: frontend
     ports:
-      - "${FRONTEND_HOST_PORT:-3000}:80"
+      - "${FRONTEND_HOST_PORT:-3000}:8080"
     depends_on:
       api-gateway:
         condition: service_healthy

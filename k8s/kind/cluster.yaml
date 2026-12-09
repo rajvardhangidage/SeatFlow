@@ -1,0 +1,16 @@
+# A one-node kind cluster that forwards ports 80 and 443 on your laptop to the Ingress controller.
+#   kind create cluster --config k8s/kind/cluster.yaml
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: seatflow
+nodes:
+  - role: control-plane
+    labels:
+      ingress-ready: "true"
+    extraPortMappings:
+      - containerPort: 80
+        hostPort: 80
+        protocol: TCP
+      - containerPort: 443
+        hostPort: 443
+        protocol: TCP

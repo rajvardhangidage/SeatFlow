@@ -33,7 +33,7 @@ import org.testcontainers.utility.DockerImageName;
 class RateLimitIntegrationTests {
 
     static final GenericContainer<?> REDIS =
-            new GenericContainer<>(DockerImageName.parse("redis:7.4-alpine")).withExposedPorts(6379);
+            new GenericContainer<>(DockerImageName.parse("redis:7.4.12-alpine")).withExposedPorts(6379);
     static final AtomicInteger HITS = new AtomicInteger();
     static final HttpServer DOWNSTREAM = startDownstream();
     /** A fresh IP or user per test, so tests never share a bucket. */

@@ -38,7 +38,7 @@ import org.testcontainers.utility.DockerImageName;
 class CatalogWithoutRedisIntegrationTests {
 
     static final GenericContainer<?> REDIS =
-            new GenericContainer<>(DockerImageName.parse("redis:7.4-alpine")).withExposedPorts(6379);
+            new GenericContainer<>(DockerImageName.parse("redis:7.4.12-alpine")).withExposedPorts(6379);
 
     static {
         REDIS.start();
@@ -49,7 +49,7 @@ class CatalogWithoutRedisIntegrationTests {
         @Bean
         @ServiceConnection
         MySQLContainer mysqlContainer() {
-            return new MySQLContainer(DockerImageName.parse("mysql:8.4"));
+            return new MySQLContainer(DockerImageName.parse("mysql:8.4.13"));
         }
     }
 

@@ -1,0 +1,9 @@
+# Every JSON file in /var/lib/grafana/dashboards becomes a dashboard (folder "SeatFlow").
+apiVersion: 1
+providers:
+  - name: seatflow
+    folder: SeatFlow
+    type: file
+    allowUiUpdates: false
+    options:
+      path: /var/lib/grafana/dashboards

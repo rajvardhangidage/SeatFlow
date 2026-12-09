@@ -17,3 +17,8 @@ node_modules/
 # Project notes kept local
 CLAUDE.md
 PLAN.md
+
+# Kubernetes secrets for local/CI overlays: real values never go into git
+k8s/**/secrets.env
+k8s/**/*.pem
+*.pem

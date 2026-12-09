@@ -4,3 +4,9 @@
 .idea/
 .env
 frontend/node_modules/
+.env.*
+!.env.example
+*.pem
+k8s/**/secrets.env
+frontend/
+docs/

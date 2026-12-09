@@ -17,6 +17,6 @@ class TestcontainersConfiguration {
     @ServiceConnection
     MySQLContainer mysqlContainer() {
         // Same image as docker-compose.yml.
-        return new MySQLContainer(DockerImageName.parse("mysql:8.4"));
+        return new MySQLContainer(DockerImageName.parse("mysql:8.4.13"));
     }
 }
