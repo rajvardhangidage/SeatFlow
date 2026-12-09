@@ -1,6 +1,6 @@
 # SeatFlow
 
-Microservices ticket booking platform: browse events, hold seats, pay and get a ticket.
+Microservices gaming zone booking platform: browse zones and games, hold stations (PC, console, VR, arcade) for a one-hour slot, pay and get a booking pass.
 
 ## Prerequisites
 
