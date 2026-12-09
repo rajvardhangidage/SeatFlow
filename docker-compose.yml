@@ -45,7 +45,7 @@ services:
       retries: 10
 
   mysql:
-    image: mysql:8.4.13
+    image: mysql:26.7.0
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?set it in .env}
       AUTH_DB_PASSWORD: ${AUTH_DB_PASSWORD:?set it in .env}
