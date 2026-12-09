@@ -11,7 +11,7 @@ RUN npm run build
 # --- Stage 2: serve them with nginx, as the non-root "nginx" user (uid 101) on port 8080 ---
 # Mainline 1.31 (odd minor) rather than stable 1.30: nginx recommends mainline, and it gets every fix first.
 # (Ports below 1024 need root, so the unprivileged image listens on 8080.)
-FROM nginxinc/nginx-unprivileged:1.31.2-alpine
+FROM nginxinc/nginx-unprivileged:1.31.7-alpine
 # Install the OS security fixes published since the base image was built (needs root for a moment).
 USER root
 RUN apk upgrade --no-cache
