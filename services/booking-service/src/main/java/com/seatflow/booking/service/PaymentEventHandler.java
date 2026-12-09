@@ -7,6 +7,7 @@ import com.seatflow.booking.domain.SlotStation;
 import com.seatflow.booking.messaging.EventDeduplicator;
 import com.seatflow.booking.messaging.Events;
 import com.seatflow.booking.messaging.OutboxService;
+import com.seatflow.booking.metrics.BookingMetrics;
 import com.seatflow.booking.messaging.Topics;
 import com.seatflow.booking.repository.BookingRepository;
 import com.seatflow.booking.repository.BookingStationRepository;
@@ -38,9 +39,13 @@ public class PaymentEventHandler {
     private final BookingEventFactory eventFactory;
     private final Clock clock;
 
+    private final BookingMetrics metrics;
+
     public PaymentEventHandler(EventDeduplicator dedupe, BookingRepository bookings,
                                BookingStationRepository bookingStations, SlotStationRepository slotStations,
-                               OutboxService outbox, BookingEventFactory eventFactory, Clock clock) {
+                               OutboxService outbox, BookingEventFactory eventFactory, Clock clock,
+                               BookingMetrics metrics) {
+        this.metrics = metrics;
         this.dedupe = dedupe;
         this.bookings = bookings;
         this.bookingStations = bookingStations;
@@ -70,6 +75,7 @@ public class PaymentEventHandler {
         if (holdIntact) {
             owned.forEach(SlotStation::book);
             b.confirm(TicketCodes.next(), event.paymentId(), now);
+            metrics.finished(BookingMetrics.Outcome.CONFIRMED);
             outbox.add(Topics.BOOKING_CONFIRMED, b.getId(), eventFactory.confirmed(b));
             return;
         }
@@ -79,6 +85,7 @@ public class PaymentEventHandler {
         }
         if (b.isOpen()) {
             b.expire(now);
+            metrics.finished(BookingMetrics.Outcome.EXPIRED);
             owned.forEach(SlotStation::release);
         }
         b.attachPayment(event.paymentId(), now);
@@ -97,6 +104,7 @@ public class PaymentEventHandler {
         }
         Instant now = clock.instant();
         b.cancel("PAYMENT_FAILED", now);
+        metrics.finished(BookingMetrics.Outcome.PAYMENT_FAILED);
         slotStations.lockByBooking(b.getId()).forEach(SlotStation::release);
         outbox.add(Topics.BOOKING_CANCELLED, b.getId(), eventFactory.cancelled(b, false));
     }

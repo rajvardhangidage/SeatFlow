@@ -53,13 +53,41 @@ springdoc:
     path: /swagger-ui.html
 
 management:
+  # Actuator lives on its own port. It is never published by Compose, nginx does not proxy it and
+  # the gateway does not route to it, so only containers on the Docker network (Prometheus) reach
+  # /actuator/prometheus. Compose health checks use this port too.
+  server:
+    port: ${MANAGEMENT_PORT:9082}
   endpoints:
     web:
       exposure:
-        include: health
+        include: health,prometheus
   endpoint:
     health:
       show-components: always
   health:
     redis:
       enabled: false     # Redis is only a cache: if it is down this service still works, so it must not report DOWN
+  metrics:
+    tags:
+      application: ${spring.application.name}   # every metric says which service it came from
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true             # lets Grafana compute p95 latency
+  observations:
+    enable:
+      # Without these every outbox poll (twice a second) and every security filter step would be a
+      # trace of its own, and the useful traces would drown. See also ObservationConfig.
+      "[tasks.scheduled]": false
+      "[spring.security]": false
+  tracing:
+    sampling:
+      # 1.0 = trace every request. Right for a laptop with a few requests a minute; Boot's default
+      # is 0.1, which would hide 9 of 10 bookings. Production would use far less (e.g. 0.05).
+      probability: ${TRACING_SAMPLING:1.0}
+    export:
+      zipkin:
+        # Spans are sent in the background; if Zipkin is down they are dropped, requests never wait.
+        # Note: switching export off (management.tracing.export.enabled=false) also stops trace
+        # headers being passed on, so the trace would break at the next service.
+        endpoint: ${ZIPKIN_URL:http://localhost:9411/api/v2/spans}

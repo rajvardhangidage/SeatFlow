@@ -9,6 +9,8 @@ import com.seatflow.payment.messaging.Json;
 import com.seatflow.payment.messaging.Topics;
 import com.seatflow.payment.repository.PaymentRepository;
 import java.math.BigDecimal;
+import java.time.Instant;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -18,13 +20,17 @@ import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.micrometer.tracing.test.autoconfigure.AutoConfigureTracing;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
 
 /** payment-service against a real MySQL and a real Kafka broker. */
 @SpringBootTest(properties = {"payment.mock.allow-simulation=true", "messaging.retry.initial-interval-ms=50",
-        "messaging.retry.max-retries=2", "outbox.interval-ms=200"})
+        "messaging.retry.max-retries=2", "outbox.interval-ms=200",
+        // tracing fully on (headers are passed on), but spans go nowhere: nothing listens on port 1
+        "management.tracing.export.zipkin.endpoint=http://127.0.0.1:1/api/v2/spans"})
+@AutoConfigureTracing
 @Import({TestcontainersConfiguration.class, KafkaContainerConfiguration.class})
 class PaymentKafkaIntegrationTests {
 
@@ -62,6 +68,24 @@ class PaymentKafkaIntegrationTests {
         assertThat(payments.findByBookingIdOrderByIdAsc(booking)).singleElement()
                 .satisfies(p -> assertThat(p.getStatus()).isEqualTo(PaymentStatus.SUCCEEDED));
         assertThat(on(Topics.PAYMENT_SUCCEEDED, booking).get(0).headers().lastHeader("event-id")).isNotNull();
+    }
+
+    /** Phase 5: booking's trace continues through payment-service's listener and outbox. */
+    @Test
+    void theTraceOfAPaymentRequestContinuesIntoPaymentSucceeded() {
+        long bookingId = BOOKING_IDS.incrementAndGet();
+        String traceId = "0af7651916cd43dd8448eb211c80319c";
+        String json = Json.write(new Events.PaymentRequested(bookingId, 7L, new BigDecimal("250.00"), "UPI", "SUCCESS",
+                "booking-" + bookingId + ":k", Instant.now().plusSeconds(300)));
+        KafkaTestSupport.send(bootstrap, Topics.PAYMENT_REQUESTED, String.valueOf(bookingId), json,
+                UUID.randomUUID().toString(), "00-" + traceId + "-b7ad6b7169203331-01");
+
+        awaitOne(Topics.PAYMENT_SUCCEEDED, bookingId);
+        assertThat(on(Topics.PAYMENT_SUCCEEDED, bookingId)).singleElement().satisfies(r -> {
+            var header = r.headers().lastHeader("traceparent");
+            assertThat(header).as("traceparent header").isNotNull();
+            assertThat(new String(header.value(), StandardCharsets.UTF_8)).startsWith("00-" + traceId + "-");
+        });
     }
 
     @Test

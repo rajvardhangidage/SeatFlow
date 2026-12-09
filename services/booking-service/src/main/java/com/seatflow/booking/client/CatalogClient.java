@@ -5,6 +5,7 @@ import com.seatflow.booking.web.ApiException;
 import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
@@ -57,6 +58,11 @@ public class CatalogClient {
 
     /** Builds the breaker from the settings under clients.catalog.circuit-breaker. */
     public static CircuitBreaker circuitBreaker(ClientProperties.Breaker settings) {
+        return circuitBreaker(settings, CircuitBreakerRegistry.ofDefaults());
+    }
+
+    /** Created in the registry so its state and calls show up as metrics (see ClientConfig). */
+    public static CircuitBreaker circuitBreaker(ClientProperties.Breaker settings, CircuitBreakerRegistry registry) {
         CircuitBreakerConfig config = CircuitBreakerConfig.custom()
                 .slidingWindowType(CircuitBreakerConfig.SlidingWindowType.COUNT_BASED)
                 .slidingWindowSize(settings.windowSize())
@@ -67,7 +73,7 @@ public class CatalogClient {
                 // Only "catalog could not answer" is a failure. A 404 or a closed slot is a normal answer.
                 .recordExceptions(CatalogUnavailableException.class)
                 .build();
-        CircuitBreaker breaker = CircuitBreaker.of("catalog", config);
+        CircuitBreaker breaker = registry.circuitBreaker("catalog", config);
         breaker.getEventPublisher().onStateTransition(e ->
                 log.warn("catalog circuit breaker: {}", e.getStateTransition()));
         return breaker;

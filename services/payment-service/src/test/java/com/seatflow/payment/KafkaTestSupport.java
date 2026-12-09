@@ -24,6 +24,12 @@ final class KafkaTestSupport {
 
     /** Sends one message with an event-id header, like OutboxPublisher does. Returns the event id. */
     static String send(String bootstrap, String topic, String key, String payload, String eventId) {
+        return send(bootstrap, topic, key, payload, eventId, null);
+    }
+
+    /** Same, with a W3C traceparent header, as a traced producer in another service would send it. */
+    static String send(String bootstrap, String topic, String key, String payload, String eventId,
+                       String traceParent) {
         try (KafkaProducer<String, String> producer = new KafkaProducer<>(Map.<String, Object>of(
                 ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrap,
                 ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer.class,
@@ -31,6 +37,9 @@ final class KafkaTestSupport {
             ProducerRecord<String, String> record = new ProducerRecord<>(topic, key, payload);
             if (eventId != null) {
                 record.headers().add("event-id", eventId.getBytes(StandardCharsets.UTF_8));
+            }
+            if (traceParent != null) {
+                record.headers().add("traceparent", traceParent.getBytes(StandardCharsets.UTF_8));
             }
             producer.send(record);
             producer.flush();

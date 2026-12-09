@@ -42,7 +42,8 @@ public class AdminSeeder implements ApplicationRunner {
         if (users.existsByEmail(email)) {
             return;
         }
-        users.save(new User(email, passwordEncoder.encode(password), "Administrator", Role.ADMIN));
-        log.info("Created admin user {}", email);
+        User admin = users.save(new User(email, passwordEncoder.encode(password), "Administrator", Role.ADMIN));
+        // The id, never the email: logs are kept and shared more widely than the database.
+        log.info("Created admin user with id {}", admin.getId());
     }
 }

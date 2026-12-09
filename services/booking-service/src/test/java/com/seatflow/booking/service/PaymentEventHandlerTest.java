@@ -7,6 +7,8 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.seatflow.booking.metrics.BookingMetrics;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import com.seatflow.booking.domain.Booking;
 import com.seatflow.booking.domain.BookingStation;
 import com.seatflow.booking.domain.BookingStatus;
@@ -57,9 +59,17 @@ class PaymentEventHandlerTest {
     private final MutableClock clock = new MutableClock(Instant.parse("2026-12-10T10:00:00Z"));
     private PaymentEventHandler handler;
 
+    private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
+
+    private double count(String name, String outcome) {
+        var counter = outcome == null ? meters.find(name).counter() : meters.find(name).tag("outcome", outcome).counter();
+        return counter == null ? 0 : counter.count();
+    }
+
     @BeforeEach
     void setUp() {
-        handler = new PaymentEventHandler(dedupe, bookings, bookingStations, slotStations, outbox, eventFactory, clock);
+        handler = new PaymentEventHandler(dedupe, bookings, bookingStations, slotStations, outbox, eventFactory, clock,
+                new BookingMetrics(meters));
         when(dedupe.firstTime(any(), any())).thenReturn(true);
     }
 
@@ -101,6 +111,7 @@ class PaymentEventHandlerTest {
         assertThat(b.getPaymentId()).isEqualTo(77L);
         assertThat(owned).allSatisfy(s -> assertThat(s.getStatus()).isEqualTo(StationState.BOOKED));
         verify(outbox).add(eq(Topics.BOOKING_CONFIRMED), eq(10L), any());
+        assertThat(count("seatflow.bookings.finished", "confirmed")).isEqualTo(1);
     }
 
     @Test
@@ -125,6 +136,7 @@ class PaymentEventHandlerTest {
 
         assertThat(b.getStatus()).isEqualTo(BookingStatus.CONFIRMED);
         verify(outbox, org.mockito.Mockito.times(1)).add(any(), any(), any());
+        assertThat(count("seatflow.bookings.finished", "confirmed")).as("counted once, not again").isEqualTo(1);
     }
 
     @Test
@@ -155,6 +167,8 @@ class PaymentEventHandlerTest {
         assertThat(owned).allSatisfy(s -> assertThat(s.getStatus()).isEqualTo(StationState.AVAILABLE));
         assertThat(b.getRefundStatus()).isEqualTo(RefundStatus.PENDING);
         verify(outbox).add(eq(Topics.BOOKING_CANCELLED), eq(10L), any());
+        assertThat(count("seatflow.bookings.finished", "expired")).isEqualTo(1);
+        assertThat(count("seatflow.bookings.finished", "confirmed")).isZero();
     }
 
     @Test
@@ -195,6 +209,7 @@ class PaymentEventHandlerTest {
         assertThat(owned).allSatisfy(s -> assertThat(s.getStatus()).isEqualTo(StationState.AVAILABLE));
         verify(eventFactory).cancelled(b, false);
         verify(outbox).add(eq(Topics.BOOKING_CANCELLED), eq(10L), any());
+        assertThat(count("seatflow.bookings.finished", "payment_failed")).isEqualTo(1);
     }
 
     @Test
@@ -207,6 +222,7 @@ class PaymentEventHandlerTest {
 
         assertThat(b.getStatus()).isEqualTo(BookingStatus.EXPIRED);
         verify(outbox, never()).add(any(), any(), any());
+        assertThat(count("seatflow.bookings.finished", "payment_failed")).isZero();
     }
 
     @Test

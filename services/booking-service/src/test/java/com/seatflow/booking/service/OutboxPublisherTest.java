@@ -8,6 +8,7 @@ import static org.mockito.Mockito.when;
 import com.seatflow.booking.messaging.OutboxEvent;
 import com.seatflow.booking.messaging.OutboxEventRepository;
 import com.seatflow.booking.messaging.OutboxPublisher;
+import com.seatflow.booking.messaging.OutboxTracing;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -34,7 +35,7 @@ class OutboxPublisherTest {
         repo = mock(OutboxEventRepository.class);
         kafka = mock(KafkaTemplate.class);
         publisher = new OutboxPublisher(repo, kafka, new MutableClock(Instant.parse("2026-12-10T10:00:00Z")),
-                mock(PlatformTransactionManager.class));
+                mock(PlatformTransactionManager.class), OutboxTracing.off());
         first = new OutboxEvent("e1", "booking.confirmed", "1", "{}", Instant.now());
         second = new OutboxEvent("e2", "booking.confirmed", "2", "{}", Instant.now());
         org.springframework.test.util.ReflectionTestUtils.setField(first, "id", 1L);

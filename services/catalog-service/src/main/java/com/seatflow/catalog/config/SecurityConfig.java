@@ -32,6 +32,8 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/internal/**").permitAll()   // protected by InternalApiKeyFilter
                         .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
+                        // Only served on the management port, which only the Docker network can reach.
+                        .requestMatchers("/actuator/prometheus").permitAll()
                         .requestMatchers("/swagger-ui.html", "/swagger-ui/**",
                                 "/api/catalog/v3/api-docs", "/api/catalog/v3/api-docs/**").permitAll()
                         .requestMatchers("/api/catalog/admin/**").hasRole("ADMIN")

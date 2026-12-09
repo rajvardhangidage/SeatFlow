@@ -1,6 +1,7 @@
 package com.seatflow.payment.service;
 
 import com.seatflow.payment.domain.Payment;
+import com.seatflow.payment.metrics.PaymentMetrics;
 import com.seatflow.payment.domain.PaymentStatus;
 import com.seatflow.payment.messaging.EventDeduplicator;
 import com.seatflow.payment.messaging.Events.BookingCancelled;
@@ -30,7 +31,10 @@ public class PaymentEventHandler {
     private final PaymentService payments;
     private final OutboxService outbox;
 
-    public PaymentEventHandler(EventDeduplicator dedupe, PaymentService payments, OutboxService outbox) {
+    private final PaymentMetrics metrics;
+
+    public PaymentEventHandler(EventDeduplicator dedupe, PaymentService payments, OutboxService outbox, PaymentMetrics metrics) {
+        this.metrics = metrics;
         this.dedupe = dedupe;
         this.payments = payments;
         this.outbox = outbox;
@@ -56,15 +60,18 @@ public class PaymentEventHandler {
                     eventId, event.bookingId(), event.payBy());
             outbox.add(Topics.PAYMENT_FAILED, event.bookingId(), new PaymentFailed(event.bookingId(), null,
                     PaymentService.TOO_LATE));
+            metrics.record(PaymentMetrics.Outcome.TOO_LATE);
             return;
         }
         Payment payment = payments.charge(event);
         if (payment.getStatus() == PaymentStatus.FAILED) {
             outbox.add(Topics.PAYMENT_FAILED, event.bookingId(),
                     new PaymentFailed(event.bookingId(), payment.getId(), payment.getFailureReason()));
+            metrics.record(PaymentMetrics.Outcome.FAILED);
         } else {
             outbox.add(Topics.PAYMENT_SUCCEEDED, event.bookingId(),
                     new PaymentSucceeded(event.bookingId(), payment.getId(), payment.getAmount()));
+            metrics.record(PaymentMetrics.Outcome.SUCCEEDED);
         }
     }
 

@@ -28,6 +28,8 @@ public class SecurityConfig {
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
+                        // Only served on the management port, which only the Docker network can reach.
+                        .requestMatchers("/actuator/prometheus").permitAll()
                         .requestMatchers("/swagger-ui.html", "/swagger-ui/**",
                                 "/api/booking/v3/api-docs", "/api/booking/v3/api-docs/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/booking/slots/**").permitAll()

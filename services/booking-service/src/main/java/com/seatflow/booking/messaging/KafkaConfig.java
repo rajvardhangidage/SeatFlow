@@ -10,6 +10,8 @@ import org.springframework.kafka.listener.DeadLetterPublishingRecoverer;
 import org.springframework.kafka.listener.DefaultErrorHandler;
 import org.springframework.kafka.support.ExponentialBackOffWithMaxRetries;
 import org.apache.kafka.clients.admin.NewTopic;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.apache.kafka.common.TopicPartition;
 import tools.jackson.core.JacksonException;
 
@@ -21,7 +23,7 @@ import tools.jackson.core.JacksonException;
 public class KafkaConfig {
 
     @Bean
-    DefaultErrorHandler kafkaErrorHandler(KafkaTemplate<String, String> template,
+    DefaultErrorHandler kafkaErrorHandler(KafkaTemplate<String, String> template, MeterRegistry meters,
                                           @Value("${messaging.retry.max-retries:3}") int maxRetries,
                                           @Value("${messaging.retry.initial-interval-ms:500}") long initialMs) {
         ExponentialBackOffWithMaxRetries backOff = new ExponentialBackOffWithMaxRetries(maxRetries);
@@ -31,8 +33,13 @@ public class KafkaConfig {
         // Name the dead-letter topic ourselves: the library default changed between versions
         // ("<topic>.DLT" before spring-kafka 4, "<topic>-dlt" since), and the topics created below use ".DLT".
         // Partition -1 lets Kafka choose, so this keeps working if the source topic gets more partitions.
-        DeadLetterPublishingRecoverer recoverer = new DeadLetterPublishingRecoverer(template,
-                (record, ex) -> new TopicPartition(record.topic() + ".DLT", -1));
+        // Each message moved there is counted: seatflow_dlt_messages_total{topic="<original topic>"}.
+        // Topic names are a fixed list, so the label stays small.
+        DeadLetterPublishingRecoverer recoverer = new DeadLetterPublishingRecoverer(template, (record, ex) -> {
+            Counter.builder("seatflow.dlt.messages").description("Messages moved to a dead-letter topic")
+                    .tag("topic", record.topic()).register(meters).increment();
+            return new TopicPartition(record.topic() + ".DLT", -1);
+        });
         DefaultErrorHandler handler = new DefaultErrorHandler(recoverer, backOff);
         // Waiting will not fix a message that cannot be read.
         handler.addNotRetryableExceptions(IllegalArgumentException.class, JacksonException.class);

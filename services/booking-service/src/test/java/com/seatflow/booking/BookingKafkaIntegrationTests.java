@@ -22,10 +22,15 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.tracing.Span;
+import io.micrometer.tracing.Tracer;
+import java.nio.charset.StandardCharsets;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.micrometer.tracing.test.autoconfigure.AutoConfigureTracing;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
@@ -36,7 +41,10 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
  * listeners really consume, bad messages really land in the dead-letter topic.
  */
 @SpringBootTest(properties = {"booking.expiry.enabled=false", "messaging.retry.initial-interval-ms=50",
-        "messaging.retry.max-retries=2", "outbox.interval-ms=200"})
+        "messaging.retry.max-retries=2", "outbox.interval-ms=200",
+        // tracing fully on (headers are passed on), but spans go nowhere: nothing listens on port 1
+        "management.tracing.export.zipkin.endpoint=http://127.0.0.1:1/api/v2/spans"})
+@AutoConfigureTracing
 @Import({TestcontainersConfiguration.class, KafkaContainerConfiguration.class})
 class BookingKafkaIntegrationTests {
 
@@ -53,6 +61,16 @@ class BookingKafkaIntegrationTests {
     private KafkaListenerEndpointRegistry registry;
     @Value("${spring.kafka.bootstrap-servers}")
     private String bootstrap;
+
+    @Autowired
+    private Tracer tracer;
+    @Autowired
+    private MeterRegistry meters;
+
+    private double deadLettered(String topic) {
+        var counter = meters.find("seatflow.dlt.messages").tag("topic", topic).counter();
+        return counter == null ? 0 : counter.count();
+    }
 
     @MockitoBean
     private CatalogClient catalog;
@@ -104,6 +122,54 @@ class BookingKafkaIntegrationTests {
                                 .contains("\"email\":\"" + booking.userId() + "@example.com\"")));
     }
 
+    private static String traceparentOf(ConsumerRecord<String, String> record) {
+        var header = record.headers().lastHeader("traceparent");
+        return header == null ? null : new String(header.value(), StandardCharsets.UTF_8);
+    }
+
+    /** Phase 5: the trace of the pay request survives the outbox (saved now, sent later by another thread). */
+    @Test
+    void theTraceOfThePayRequestTravelsThroughTheOutboxIntoKafka() {
+        Span request = tracer.nextSpan().name("POST /api/booking/bookings/{id}/pay").start();
+        BookingDto booking;
+        try (Tracer.SpanInScope ignored = tracer.withSpan(request)) {
+            booking = payingBooking(newSlot(2), 1);
+        } finally {
+            request.end();
+        }
+        String traceId = request.context().traceId();
+
+        assertThat(outboxFor(booking.id(), Topics.PAYMENT_REQUESTED)).singleElement()
+                .satisfies(e -> assertThat(e.getTraceParent()).contains(traceId));
+        Long bookingId = booking.id();
+        await().atMost(Duration.ofSeconds(30)).untilAsserted(() ->
+                assertThat(KafkaTestSupport.readAll(bootstrap, Topics.PAYMENT_REQUESTED))
+                        .filteredOn(r -> r.key().equals(String.valueOf(bookingId)))
+                        .singleElement()
+                        .satisfies(r -> assertThat(traceparentOf(r)).as("traceparent header on Kafka")
+                                .startsWith("00-" + traceId + "-")));
+    }
+
+    /** Phase 5: a consumed message's trace continues into the event the listener announces. */
+    @Test
+    void theTraceOfAConsumedEventContinuesIntoTheEventItCauses() {
+        BookingDto booking = payingBooking(newSlot(2), 1);
+        String traceId = "4bf92f3577b34da6a3ce929d0e0e4736";
+        String json = Json.write(new Events.PaymentSucceeded(booking.id(), 9_000 + booking.id(), booking.totalAmount()));
+        KafkaTestSupport.send(bootstrap, Topics.PAYMENT_SUCCEEDED, String.valueOf(booking.id()), json,
+                UUID.randomUUID().toString(), "00-" + traceId + "-00f067aa0ba902b7-01");
+
+        Long bookingId = booking.id();
+        await().atMost(Duration.ofSeconds(30)).untilAsserted(() ->
+                assertThat(outboxFor(bookingId, Topics.BOOKING_CONFIRMED)).singleElement()
+                        .satisfies(e -> assertThat(e.getTraceParent()).startsWith("00-" + traceId + "-")));
+        await().atMost(Duration.ofSeconds(30)).untilAsserted(() ->
+                assertThat(KafkaTestSupport.readAll(bootstrap, Topics.BOOKING_CONFIRMED))
+                        .filteredOn(r -> r.key().equals(String.valueOf(bookingId)))
+                        .singleElement()
+                        .satisfies(r -> assertThat(traceparentOf(r)).startsWith("00-" + traceId + "-")));
+    }
+
     @Test
     void theSameEventDeliveredTwiceIsHandledOnce() {
         BookingDto booking = payingBooking(newSlot(1), 1);
@@ -122,6 +188,7 @@ class BookingKafkaIntegrationTests {
 
     @Test
     void aMessageThatCannotBeReadEndsUpInTheDeadLetterTopicAndBlocksNothing() {
+        double deadBefore = deadLettered(Topics.PAYMENT_SUCCEEDED);
         BookingDto booking = payingBooking(newSlot(1), 1);
         String garbage = "this is not json " + UUID.randomUUID();
         KafkaTestSupport.send(bootstrap, Topics.PAYMENT_SUCCEEDED, "poison-" + booking.id(), garbage);
@@ -132,6 +199,7 @@ class BookingKafkaIntegrationTests {
                         .anySatisfy(r -> assertThat(r.value()).isEqualTo(garbage)));
         await().atMost(Duration.ofSeconds(30)).untilAsserted(() ->
                 assertThat(bookingService.getMine(booking.userId(), booking.id()).status()).isEqualTo("CONFIRMED"));
+        assertThat(deadLettered(Topics.PAYMENT_SUCCEEDED)).as("the dashboard sees it").isEqualTo(deadBefore + 1);
     }
 
     @Test

@@ -62,3 +62,6 @@ Set `RATE_LIMITS_ENABLED=false` in `.env` only for local load tests.
 | payment-service | 8084 | no |
 | notification-service | 8085 | no |
 | redis | 6379 | no |
+| zipkin (traces) | 9411 | http://localhost:9411 (this machine only) |
+| prometheus (metrics) | 9090 | http://localhost:9090 (this machine only) |
+| grafana (dashboard) | 3000 | http://localhost:3001, user `admin`, password from `.env` (this machine only) |

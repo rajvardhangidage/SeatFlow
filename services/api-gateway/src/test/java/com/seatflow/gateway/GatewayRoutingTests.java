@@ -14,6 +14,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.micrometer.tracing.test.autoconfigure.AutoConfigureTracing;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.HttpStatus;
@@ -28,17 +29,21 @@ import org.springframework.test.web.servlet.assertj.MockMvcTester;
  * A tiny fake "downstream service" stands in for all four services, so we can see which
  * requests the gateway lets through and which it stops.
  */
-@SpringBootTest
+@SpringBootTest(properties = "management.tracing.export.zipkin.endpoint=http://127.0.0.1:1/api/v2/spans")
 @AutoConfigureMockMvc
+@AutoConfigureTracing   // tracing fully on, as in Compose (spans go nowhere: nothing listens on port 1)
 class GatewayRoutingTests {
 
     private static final List<String> HITS = new CopyOnWriteArrayList<>();
+    private static final List<String> TRACEPARENTS = new CopyOnWriteArrayList<>();
     private static final HttpServer DOWNSTREAM = start();
 
     private static HttpServer start() {
         try {
             HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
             server.createContext("/", exchange -> {
+                String traceparent = exchange.getRequestHeaders().getFirst("traceparent");
+                TRACEPARENTS.add(traceparent == null ? "none" : traceparent);
                 HITS.add(exchange.getRequestMethod() + " " + exchange.getRequestURI().getPath()
                         + " auth=" + exchange.getRequestHeaders().getFirst("Authorization"));
                 byte[] body = "{\"ok\":true}".getBytes(StandardCharsets.UTF_8);
@@ -77,6 +82,27 @@ class GatewayRoutingTests {
     @BeforeEach
     void clear() {
         HITS.clear();
+        TRACEPARENTS.clear();
+    }
+
+    /** Phase 5: the gateway starts the trace and the service behind it continues it. */
+    @Test
+    void theGatewayStartsATraceAndPassesItOn() {
+        assertThat(mvc.get().uri("/api/catalog/zones")).hasStatusOk();
+
+        assertThat(TRACEPARENTS).singleElement().asString().matches("00-[0-9a-f]{32}-[0-9a-f]{16}-01");
+    }
+
+    @Test
+    void everyAnswerTellsTheBrowserItsTraceIdEvenErrors() {
+        var ok = mvc.get().uri("/api/catalog/zones").exchange();
+        String traceId = ok.getResponse().getHeader("X-Trace-Id");
+        assertThat(traceId).matches("[0-9a-f]{32}");
+        assertThat(TRACEPARENTS).singleElement().asString().contains(traceId);
+
+        var refused = mvc.post().uri("/api/booking/holds").contentType("application/json").content("{}").exchange();
+        assertThat(refused).hasStatus(401);
+        assertThat(refused.getResponse().getHeader("X-Trace-Id")).matches("[0-9a-f]{32}").isNotEqualTo(traceId);
     }
 
     @Test

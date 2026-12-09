@@ -16,16 +16,18 @@ public class OutboxService {
 
     private final OutboxEventRepository outbox;
     private final Clock clock;
+    private final OutboxTracing tracing;
 
-    public OutboxService(OutboxEventRepository outbox, Clock clock) {
+    public OutboxService(OutboxEventRepository outbox, Clock clock, OutboxTracing tracing) {
         this.outbox = outbox;
         this.clock = clock;
+        this.tracing = tracing;
     }
 
     /** MANDATORY: calling this outside a transaction is a bug and fails loudly. */
     @Transactional(propagation = Propagation.MANDATORY)
     public void add(String topic, Object bookingKey, Object payload) {
         outbox.save(new OutboxEvent(UUID.randomUUID().toString(), topic, String.valueOf(bookingKey),
-                Json.write(payload), clock.instant()));
+                Json.write(payload), clock.instant(), tracing.currentTraceParent()));
     }
 }

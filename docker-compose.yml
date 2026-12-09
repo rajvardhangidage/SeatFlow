@@ -19,6 +19,14 @@ x-jwt-env: &jwt-env
   # Makes Swagger show the gateway address instead of the container address.
   SERVER_FORWARD_HEADERS_STRATEGY: framework
 
+# Phase 5: every service sends traces to Zipkin and logs one JSON object per line (Elastic Common
+# Schema, including the trace and span ids), so one booking can be followed in Zipkin and its log
+# lines found with: docker compose logs | grep <traceId>
+x-observability-env: &observability-env
+  ZIPKIN_URL: http://zipkin:9411/api/v2/spans
+  TRACING_SAMPLING: ${TRACING_SAMPLING:-1.0}
+  LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
+
 services:
   # Cache for catalog reads and the gateway's rate-limit counters. Nothing in it needs to survive a
   # restart, so it keeps no data on disk. No service waits for it: everything works without Redis,
@@ -95,7 +103,7 @@ services:
       context: .
       dockerfile: services/api-gateway/Dockerfile
     environment:
-      <<: *jwt-env
+      <<: [*jwt-env, *observability-env]
       AUTH_URL: http://auth-service:8081
       CATALOG_URL: http://catalog-service:8082
       BOOKING_URL: http://booking-service:8083
@@ -118,6 +126,7 @@ services:
       context: .
       dockerfile: services/auth-service/Dockerfile
     environment:
+      <<: *observability-env
       DB_URL: jdbc:mysql://mysql:3306/auth_db
       DB_USERNAME: auth_user
       DB_PASSWORD: ${AUTH_DB_PASSWORD}
@@ -132,14 +141,14 @@ services:
         condition: service_healthy
     healthcheck:
       <<: *service-healthcheck
-      test: ["CMD", "curl", "-fsS", "http://localhost:8081/actuator/health"]
+      test: ["CMD", "curl", "-fsS", "http://localhost:9081/actuator/health"]   # management port, not published
 
   catalog-service:
     build:
       context: .
       dockerfile: services/catalog-service/Dockerfile
     environment:
-      <<: *jwt-env
+      <<: [*jwt-env, *observability-env]
       DB_URL: jdbc:mysql://mysql:3306/catalog_db
       DB_USERNAME: catalog_user
       DB_PASSWORD: ${CATALOG_DB_PASSWORD}
@@ -151,14 +160,14 @@ services:
         condition: service_healthy
     healthcheck:
       <<: *service-healthcheck
-      test: ["CMD", "curl", "-fsS", "http://localhost:8082/actuator/health"]
+      test: ["CMD", "curl", "-fsS", "http://localhost:9082/actuator/health"]   # management port, not published
 
   booking-service:
     build:
       context: .
       dockerfile: services/booking-service/Dockerfile
     environment:
-      <<: [*jwt-env, *kafka-env]
+      <<: [*jwt-env, *kafka-env, *observability-env]
       DB_URL: jdbc:mysql://mysql:3306/booking_db
       DB_USERNAME: booking_user
       DB_PASSWORD: ${BOOKING_DB_PASSWORD}
@@ -172,14 +181,14 @@ services:
         condition: service_healthy
     healthcheck:
       <<: *service-healthcheck
-      test: ["CMD", "curl", "-fsS", "http://localhost:8083/actuator/health"]
+      test: ["CMD", "curl", "-fsS", "http://localhost:9083/actuator/health"]   # management port, not published
 
   payment-service:
     build:
       context: .
       dockerfile: services/payment-service/Dockerfile
     environment:
-      <<: [*jwt-env, *kafka-env]
+      <<: [*jwt-env, *kafka-env, *observability-env]
       DB_URL: jdbc:mysql://mysql:3306/payment_db
       DB_USERNAME: payment_user
       DB_PASSWORD: ${PAYMENT_DB_PASSWORD}
@@ -192,14 +201,14 @@ services:
         condition: service_healthy
     healthcheck:
       <<: *service-healthcheck
-      test: ["CMD", "curl", "-fsS", "http://localhost:8084/actuator/health"]
+      test: ["CMD", "curl", "-fsS", "http://localhost:9084/actuator/health"]   # management port, not published
 
   notification-service:
     build:
       context: .
       dockerfile: services/notification-service/Dockerfile
     environment:
-      <<: *kafka-env
+      <<: [*kafka-env, *observability-env]
       DB_URL: jdbc:mysql://mysql:3306/notification_db
       DB_USERNAME: notification_user
       DB_PASSWORD: ${NOTIFICATION_DB_PASSWORD}
@@ -214,7 +223,7 @@ services:
         condition: service_healthy
     healthcheck:
       <<: *service-healthcheck
-      test: ["CMD", "curl", "-fsS", "http://localhost:8085/actuator/health"]
+      test: ["CMD", "curl", "-fsS", "http://localhost:9085/actuator/health"]   # management port, not published
 
   frontend:
     build:
@@ -224,6 +233,58 @@ services:
     depends_on:
       api-gateway:
         condition: service_healthy
+
+  # ---- Phase 5: observability. Ports are bound to 127.0.0.1 only: these UIs have no login (Zipkin,
+  # Prometheus) or a local-only one (Grafana), so they must not be reachable from other machines.
+  # No application service depends on them: if they are down, traces and metrics are simply lost.
+
+  zipkin:
+    image: openzipkin/zipkin:3.6.1
+    environment:
+      STORAGE_TYPE: mem                  # traces live in memory only; a restart forgets them
+      MEM_MAX_SPANS: "100000"            # and only the newest 100k spans are kept
+      JAVA_OPTS: -Xms128m -Xmx256m       # keeps it around 300-350 MB on a laptop
+    ports:
+      - "127.0.0.1:${ZIPKIN_HOST_PORT:-9411}:9411"
+    # the image ships its own health check (docker-healthcheck)
+
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=2d   # a laptop needs days, not months
+    volumes:
+      - ./docker/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "127.0.0.1:${PROMETHEUS_HOST_PORT:-9090}:9090"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:9090/-/ready"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  grafana:
+    image: grafana/grafana:13.4.0
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set it in .env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    volumes:
+      # Data source and dashboard come from files, so they exist again after `docker compose down -v`.
+      - ./docker/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./docker/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "127.0.0.1:${GRAFANA_HOST_PORT:-3001}:3000"
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/api/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
 
 volumes:
   mysql-data:

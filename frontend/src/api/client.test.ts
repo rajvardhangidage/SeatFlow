@@ -89,4 +89,33 @@ describe('api client', () => {
     await expect(api('/api/auth/login', { method: 'POST', body: {}, auth: false })).rejects.toThrow('Invalid email or password')
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
+
+  it('adds the error id to messages about server failures so users can report it', async () => {
+    const traceId = '4bf92f3577b34da6a3ce929d0e0e4736'
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ detail: 'Something went wrong on our side.' }), {
+        status: 500,
+        headers: { 'Content-Type': 'application/problem+json', 'X-Trace-Id': traceId },
+      }),
+    )
+    await expect(api('/api/catalog/zones', { auth: false })).rejects.toMatchObject({
+      status: 500,
+      traceId,
+      message: `Something went wrong on our side. (error id: ${traceId})`,
+    })
+  })
+
+  it('keeps the trace id but not in the message for mistakes the user can fix', async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ detail: 'That station is already taken.' }), {
+        status: 409,
+        headers: { 'Content-Type': 'application/problem+json', 'X-Trace-Id': 'abc' },
+      }),
+    )
+    await expect(api('/api/booking/holds', { auth: false })).rejects.toMatchObject({
+      status: 409,
+      traceId: 'abc',
+      message: 'That station is already taken.',
+    })
+  })
 })

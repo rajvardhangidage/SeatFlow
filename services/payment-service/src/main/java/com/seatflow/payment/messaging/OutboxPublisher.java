@@ -29,9 +29,11 @@ public class OutboxPublisher {
     private final KafkaTemplate<String, String> kafka;
     private final Clock clock;
     private final TransactionTemplate tx;
+    private final OutboxTracing tracing;
 
     public OutboxPublisher(OutboxEventRepository outbox, KafkaTemplate<String, String> kafka, Clock clock,
-                           PlatformTransactionManager txManager) {
+                           PlatformTransactionManager txManager, OutboxTracing tracing) {
+        this.tracing = tracing;
         this.outbox = outbox;
         this.kafka = kafka;
         this.clock = clock;
@@ -52,7 +54,8 @@ public class OutboxPublisher {
                 ProducerRecord<String, String> record = new ProducerRecord<>(event.getTopic(), event.getKey(),
                         event.getPayload());
                 record.headers().add(EventHeaders.EVENT_ID, event.getEventId().getBytes(StandardCharsets.UTF_8));
-                kafka.send(record).get(5, TimeUnit.SECONDS);
+                // Continue the trace the event was saved in (see OutboxTracing).
+                tracing.callInTraceOf(event.getTraceParent(), () -> kafka.send(record).get(5, TimeUnit.SECONDS));
                 Long id = event.getId();
                 tx.executeWithoutResult(s -> outbox.findById(id).ifPresent(e -> e.markPublished(clock.instant())));
                 sent++;

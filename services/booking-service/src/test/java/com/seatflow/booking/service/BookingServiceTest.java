@@ -11,6 +11,8 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.seatflow.booking.metrics.BookingMetrics;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import com.seatflow.booking.config.BookingProperties;
 import com.seatflow.booking.domain.Booking;
 import com.seatflow.booking.domain.BookingSlot;
@@ -84,11 +86,18 @@ class BookingServiceTest {
     private BookingService service;
     private BookingSlot slot;
 
+    private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
+
+    private double count(String name, String outcome) {
+        var counter = outcome == null ? meters.find(name).counter() : meters.find(name).tag("outcome", outcome).counter();
+        return counter == null ? 0 : counter.count();
+    }
+
     @BeforeEach
     void setUp() {
         BookingProperties props = new BookingProperties(10, 10, 2, new BookingProperties.Expiry(true, 30000, 100), 120, 30);
         service = new BookingService(bookings, bookingSlots, bookingStations, slotStations, inventory, outbox,
-                eventFactory, mapper, props, clock, mock(PlatformTransactionManager.class));
+                eventFactory, mapper, props, clock, mock(PlatformTransactionManager.class), new BookingMetrics(meters));
         slot = new BookingSlot(SLOT_ID, 1L, "Neon Arena", "Valorant", "PC",
                 clock.instant().plus(Duration.ofHours(5)), clock.instant().plus(Duration.ofHours(6)));
         when(inventory.ensureLoaded(SLOT_ID)).thenReturn(slot);
@@ -186,6 +195,7 @@ class BookingServiceTest {
         });
         verify(bookingStations).saveAll(savedStations.capture());
         assertThat(savedStations.getValue()).hasSize(2);
+        assertThat(count("seatflow.bookings.held", null)).isEqualTo(1);
     }
 
     @Test
@@ -341,6 +351,7 @@ class BookingServiceTest {
         assertThat(result.status()).isEqualTo("CANCELLED");
         assertThat(rows).allSatisfy(r -> assertThat(r.getStatus()).isEqualTo(StationState.AVAILABLE));
         verify(outbox, never()).add(any(), any(), any());
+        assertThat(count("seatflow.bookings.finished", "cancelled")).isEqualTo(1);
     }
 
     @Test
@@ -376,6 +387,7 @@ class BookingServiceTest {
                 });
         assertThat(b.getStatus()).isEqualTo(BookingStatus.CONFIRMED);
         verify(outbox, never()).add(any(), any(), any());
+        assertThat(count("seatflow.bookings.finished", "cancelled")).isZero();
     }
 
     @Test
@@ -428,6 +440,7 @@ class BookingServiceTest {
         assertThat(expired).isEqualTo(1);
         assertThat(b.getStatus()).isEqualTo(BookingStatus.EXPIRED);
         assertThat(rows).allSatisfy(r -> assertThat(r.getStatus()).isEqualTo(StationState.AVAILABLE));
+        assertThat(count("seatflow.bookings.finished", "expired")).isEqualTo(1);
     }
 
     @Test
@@ -459,5 +472,6 @@ class BookingServiceTest {
 
         assertThat(expired).isZero();
         assertThat(b.getStatus()).isEqualTo(BookingStatus.CONFIRMED);
+        assertThat(count("seatflow.bookings.finished", "expired")).isZero();
     }
 }

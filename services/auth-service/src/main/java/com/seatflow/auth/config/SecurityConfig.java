@@ -37,6 +37,8 @@ public class SecurityConfig {
                                 "/api/auth/refresh", "/api/auth/logout").permitAll()
                         .requestMatchers("/.well-known/jwks.json").permitAll()
                         .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
+                        // Only served on the management port, which only the Docker network can reach.
+                        .requestMatchers("/actuator/prometheus").permitAll()
                         .requestMatchers("/swagger-ui.html", "/swagger-ui/**",
                                 "/api/auth/v3/api-docs", "/api/auth/v3/api-docs/**").permitAll()
                         .anyRequest().authenticated())

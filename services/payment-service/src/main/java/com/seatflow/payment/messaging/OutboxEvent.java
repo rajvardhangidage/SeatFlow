@@ -35,11 +35,21 @@ public class OutboxEvent {
     @Column(name = "published_at")
     private Instant publishedAt;
 
+    /** W3C traceparent of the request or listener that saved this event; null if it was not traced. */
+    @Column(name = "trace_parent", length = 55)
+    private String traceParent;
+
     protected OutboxEvent() {
         // for JPA
     }
 
     public OutboxEvent(String eventId, String topic, String key, String payload, Instant createdAt) {
+        this(eventId, topic, key, payload, createdAt, null);
+    }
+
+    public OutboxEvent(String eventId, String topic, String key, String payload, Instant createdAt,
+                       String traceParent) {
+        this.traceParent = traceParent;
         this.eventId = eventId;
         this.topic = topic;
         this.key = key;
@@ -69,6 +79,14 @@ public class OutboxEvent {
 
     public String getPayload() {
         return payload;
+    }
+
+    public Instant getCreatedAt() {
+        return createdAt;
+    }
+
+    public String getTraceParent() {
+        return traceParent;
     }
 
     public Instant getPublishedAt() {

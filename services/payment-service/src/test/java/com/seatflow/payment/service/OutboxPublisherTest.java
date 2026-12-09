@@ -8,6 +8,7 @@ import static org.mockito.Mockito.when;
 import com.seatflow.payment.messaging.OutboxEvent;
 import com.seatflow.payment.messaging.OutboxEventRepository;
 import com.seatflow.payment.messaging.OutboxPublisher;
+import com.seatflow.payment.messaging.OutboxTracing;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -35,7 +36,7 @@ class OutboxPublisherTest {
         OutboxEventRepository repo = mock(OutboxEventRepository.class);
         kafka = mock(KafkaTemplate.class);
         publisher = new OutboxPublisher(repo, kafka, Clock.fixed(Instant.parse("2030-01-01T10:00:00Z"), ZoneOffset.UTC),
-                mock(PlatformTransactionManager.class));
+                mock(PlatformTransactionManager.class), OutboxTracing.off());
         first = new OutboxEvent("e1", "payment.succeeded", "1", "{}", Instant.now());
         second = new OutboxEvent("e2", "payment.succeeded", "2", "{}", Instant.now());
         ReflectionTestUtils.setField(first, "id", 1L);

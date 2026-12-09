@@ -49,7 +49,8 @@ jobs:
       - name: Check each service's health endpoint
         run: |
           curl -fsS http://localhost:8080/actuator/health
-          for svc in auth-service:8081 catalog-service:8082 booking-service:8083 payment-service:8084 notification-service:8085; do
+          # Inside the network each service answers health on its management port (90xx), not published.
+          for svc in auth-service:9081 catalog-service:9082 booking-service:9083 payment-service:9084 notification-service:9085; do
             name=${svc%%:*}; port=${svc##*:}
             echo; echo "$name:"
             docker compose exec -T "$name" curl -fsS "http://localhost:$port/actuator/health"
@@ -58,6 +59,11 @@ jobs:
         run: |
           curl -fsS http://localhost:3000/ | grep -q "SeatFlow"
           curl -fsS http://localhost:3000/api/catalog/zones
+      # Phase 5 "done when": one booking is one trace in Zipkin across all services and Kafka; JSON
+      # logs carry the trace id; Prometheus scrapes every service; the Grafana dashboard exists.
+      # Runs before the resilience check, which stops and restarts services.
+      - name: Trace check
+        run: scripts/trace-check.sh
       # Phase 4 "done when": stop payment-service, catalog-service and Redis one at a time and check
       # what a user sees; then check the login rate limit. Reuses the stack started above.
       - name: Resilience check

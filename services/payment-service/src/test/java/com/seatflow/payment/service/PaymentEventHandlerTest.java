@@ -9,6 +9,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.seatflow.payment.metrics.PaymentMetrics;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import com.seatflow.payment.domain.Payment;
 import com.seatflow.payment.domain.PaymentStatus;
 import com.seatflow.payment.messaging.EventDeduplicator;
@@ -35,12 +37,18 @@ class PaymentEventHandlerTest {
     private OutboxService outbox;
     private PaymentEventHandler handler;
 
+    private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
+
+    private double payments(String outcome) {
+        return meters.get("seatflow.payments").tag("outcome", outcome).counter().count();
+    }
+
     @BeforeEach
     void setUp() {
         dedupe = mock(EventDeduplicator.class);
         payments = mock(PaymentService.class);
         outbox = mock(OutboxService.class);
-        handler = new PaymentEventHandler(dedupe, payments, outbox);
+        handler = new PaymentEventHandler(dedupe, payments, outbox, new PaymentMetrics(meters));
         when(dedupe.firstTime(any(), any())).thenReturn(true);
     }
 
@@ -67,6 +75,7 @@ class PaymentEventHandlerTest {
         ArgumentCaptor<Object> payload = ArgumentCaptor.forClass(Object.class);
         verify(outbox).add(eq(Topics.PAYMENT_SUCCEEDED), eq(5L), payload.capture());
         assertThat(payload.getValue()).isEqualTo(new PaymentSucceeded(5L, 11L, new BigDecimal("250.00")));
+        assertThat(payments("succeeded")).isEqualTo(1);
     }
 
     @Test
@@ -78,6 +87,8 @@ class PaymentEventHandlerTest {
         ArgumentCaptor<Object> payload = ArgumentCaptor.forClass(Object.class);
         verify(outbox).add(eq(Topics.PAYMENT_FAILED), eq(5L), payload.capture());
         assertThat(payload.getValue()).isEqualTo(new PaymentFailed(5L, 11L, "declined"));
+        assertThat(payments("failed")).isEqualTo(1);
+        assertThat(payments("succeeded")).isZero();
     }
 
     @Test
@@ -88,6 +99,7 @@ class PaymentEventHandlerTest {
 
         verify(payments, never()).charge(any());
         verifyNoInteractions(outbox);
+        assertThat(payments("succeeded") + payments("failed") + payments("too_late")).isZero();
     }
 
     @Test
@@ -100,6 +112,8 @@ class PaymentEventHandlerTest {
         ArgumentCaptor<Object> payload = ArgumentCaptor.forClass(Object.class);
         verify(outbox).add(eq(Topics.PAYMENT_FAILED), eq(5L), payload.capture());
         assertThat(payload.getValue()).isEqualTo(new PaymentFailed(5L, null, PaymentService.TOO_LATE));
+        assertThat(payments("too_late")).isEqualTo(1);
+        assertThat(payments("failed")).isZero();
     }
 
     @Test
@@ -109,6 +123,7 @@ class PaymentEventHandlerTest {
         handler.onPaymentRequested("e1", requested());
 
         verifyNoInteractions(payments, outbox);
+        assertThat(payments("succeeded") + payments("failed") + payments("too_late")).isZero();
     }
 
     @Test

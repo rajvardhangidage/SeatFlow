@@ -10,12 +10,15 @@ export class ApiError extends Error {
   readonly status: number
   /** Seconds the server asked us to wait (Retry-After on 429, 503 and 504), if it said. */
   readonly retryAfterSeconds?: number
+  /** The gateway's X-Trace-Id: finds this exact request in Zipkin. */
+  readonly traceId?: string
 
-  constructor(status: number, message: string, retryAfterSeconds?: number) {
+  constructor(status: number, message: string, retryAfterSeconds?: number, traceId?: string) {
     super(message)
     this.name = 'ApiError'
     this.status = status
     this.retryAfterSeconds = retryAfterSeconds
+    this.traceId = traceId
   }
 }
 
@@ -102,7 +105,10 @@ async function toError(res: Response): Promise<ApiError> {
   } catch {
     /* body was not JSON; keep the fallback message */
   }
-  return new ApiError(res.status, message, retryAfter)
+  const traceId = res.headers.get('X-Trace-Id') ?? undefined
+  // For our own failures, give people something to quote when they report it.
+  if (traceId && res.status >= 500) message = `${message} (error id: ${traceId})`
+  return new ApiError(res.status, message, retryAfter, traceId)
 }
 
 export async function api<T>(path: string, options: Options = {}): Promise<T> {

@@ -9,6 +9,7 @@ import com.seatflow.booking.domain.RefundStatus;
 import com.seatflow.booking.domain.SlotStation;
 import com.seatflow.booking.messaging.Events;
 import com.seatflow.booking.messaging.OutboxService;
+import com.seatflow.booking.metrics.BookingMetrics;
 import com.seatflow.booking.messaging.Topics;
 import com.seatflow.booking.repository.BookingRepository;
 import com.seatflow.booking.repository.BookingSlotRepository;
@@ -64,11 +65,14 @@ public class BookingService {
     private final Clock clock;
     private final TransactionTemplate tx;
 
+    private final BookingMetrics metrics;
+
     public BookingService(BookingRepository bookings, BookingSlotRepository bookingSlots,
                           BookingStationRepository bookingStations, SlotStationRepository slotStations,
                           SlotInventoryService inventory, OutboxService outbox, BookingEventFactory eventFactory,
                           BookingMapper mapper, BookingProperties props, Clock clock,
-                          PlatformTransactionManager txManager) {
+                          PlatformTransactionManager txManager, BookingMetrics metrics) {
+        this.metrics = metrics;
         this.bookings = bookings;
         this.bookingSlots = bookingSlots;
         this.bookingStations = bookingStations;
@@ -108,7 +112,9 @@ public class BookingService {
             throw new ApiException(HttpStatus.CONFLICT, "This slot has already started");
         }
         try {
-            return withLockRetry(() -> tx.execute(status -> holdInTransaction(userId, email, slot, wanted)));
+            BookingDto held = withLockRetry(() -> tx.execute(status -> holdInTransaction(userId, email, slot, wanted)));
+            metrics.holdCreated();   // after the commit: tx.execute has returned
+            return held;
         } catch (DataIntegrityViolationException e) {
             if (mentions(e, "uq_bookings_active_hold")) {
                 throw new ApiException(HttpStatus.CONFLICT,
@@ -230,6 +236,7 @@ public class BookingService {
                 refund = b.getPaymentId() != null;
             }
             b.cancel("CUSTOMER", now);
+            metrics.finished(BookingMetrics.Outcome.CANCELLED);
             slotStations.lockByBooking(bookingId).forEach(SlotStation::release);
             if (refund) {
                 b.markRefund(RefundStatus.PENDING, now);
@@ -276,6 +283,7 @@ public class BookingService {
     /** Marks a (locked) booking expired and frees the stations it still owns. */
     private void expireLocked(Booking booking, Instant now) {
         booking.expire(now);
+        metrics.finished(BookingMetrics.Outcome.EXPIRED);
         slotStations.lockByBooking(booking.getId()).forEach(SlotStation::release);
     }
 
