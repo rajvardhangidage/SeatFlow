@@ -93,7 +93,7 @@ services:
       start_period: 30s
 
   mailpit:
-    image: axllent/mailpit:v1.34.1   # catches every email the system sends; open http://localhost:8025 to read them
+    image: axllent/mailpit:v1.35.1   # catches every email the system sends; open http://localhost:8025 to read them
     ports:
       - "127.0.0.1:${MAILPIT_UI_HOST_PORT:-8025}:8025"   # this machine only
     healthcheck:
