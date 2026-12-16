@@ -253,7 +253,7 @@ services:
     # the image ships its own health check (docker-healthcheck)
 
   prometheus:
-    image: prom/prometheus:v3.16.0
+    image: prom/prometheus:v3.17.0
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.retention.time=2d   # a laptop needs days, not months
